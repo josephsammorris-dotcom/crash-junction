@@ -1418,16 +1418,22 @@ const avoidRoad = (x, z, m) => Math.abs(z) > m && routeDist(x, z) > m && Math.hy
       const box = new THREE.Box3().setFromObject(root);
       const size = box.getSize(new THREE.Vector3());
       const RX = -ROUTE_R, RZ = ROUTE_S2Z, R = 17, H = 30, K = 4.2;
-      const scl = R * 2 / Math.max(size.x, size.z); // footprint match only: no forced height stretch
+      // This Meshy model is naturally flatter/wider than the old cylinder (height is under half its width), so
+      // matching footprint alone leaves it short, and matching height alone would blow the footprint way out.
+      // Split the difference with a geometric mean, then size the ground-blend skirt off the ACTUAL resulting
+      // dimensions (not the old R/H constants) so the skirt never outgrows the rock sitting on it again.
+      const sclW = R * 2 / Math.max(size.x, size.z), sclH = H / size.y;
+      const scl = Math.sqrt(sclW * sclH);
       root.scale.setScalar(scl);
       root.position.set(RX, terrainH(RX, RZ) - box.min.y * scl, RZ);
       root.rotation.y = K;
       root.traverse((o) => { if (o.isMesh) { o.castShadow = o.receiveShadow = true; if (o.material) { o.material.metalness = 0; o.material.roughness = Math.max(o.material.roughness, 0.85); o.material.envMapIntensity = 0.35; } } });
       // scree slope skirt, same as the procedural mesas, so the rock doesn't meet the sand with a hard edge
-      const sg = new THREE.CylinderGeometry(R * 1.05, R * 1.85, H * 0.42, 28, 3), sp = sg.attributes.position, v2 = new THREE.Vector3();
+      const actualR = Math.max(size.x, size.z) * scl / 2, actualH = size.y * scl;
+      const sg = new THREE.CylinderGeometry(actualR * 1.05, actualR * 1.85, actualH * 0.42, 28, 3), sp = sg.attributes.position, v2 = new THREE.Vector3();
       for (let i = 0; i < sp.count; i++) { v2.fromBufferAttribute(sp, i); const a = Math.atan2(v2.z, v2.x), n = 1 + fbm(Math.cos(a) * 3 + K * 2, Math.sin(a) * 3, 3) * 0.35; v2.x *= n; v2.z *= n; sp.setXYZ(i, v2.x, v2.y, v2.z); }
       sg.computeVertexNormals();
-      const scree = new THREE.Mesh(sg, screeMat); scree.position.set(RX, terrainH(RX, RZ) + H * 0.2, RZ); scene.add(scree);
+      const scree = new THREE.Mesh(sg, screeMat); scree.position.set(RX, terrainH(RX, RZ) + actualH * 0.2, RZ); scene.add(scree);
       scene.add(root);
     } catch (e) { console.error('rock_butte.glb failed to load, falling back to procedural mesa:', e); mesa(-ROUTE_R, ROUTE_S2Z, 17, 30, 4.2); }
   })();
