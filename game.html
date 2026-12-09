@@ -1334,7 +1334,7 @@ const avoidRoad = (x, z, m) => Math.abs(z) > m && routeDist(x, z) > m && Math.hy
       dummy.position.set(x, terrainH(x, z) - 0.05, z); dummy.rotation.set(0, wRng() * 6.3, 0); dummy.scale.set(s * (1.1 + wRng() * 0.5), s, s * (1.1 + wRng() * 0.5)); dummy.updateMatrix();
       im.setMatrixAt(i, dummy.matrix); im.setColorAt(i, col.setHSL(0.1 + wRng() * 0.05, 0.15 + wRng() * 0.2, 0.75 + wRng() * 0.25));
     }
-    im.castShadow = true; im.receiveShadow = true; scene.add(im); noAO.push(im);
+    im.castShadow = true; im.receiveShadow = true; im.userData.scrub = true; scene.add(im); noAO.push(im);
   }
   // Saguaros: ribbed trunks and upturned arms
   const sagMat = new THREE.MeshStandardMaterial({ color: '#56703f', roughness: 0.7 });
@@ -1842,7 +1842,7 @@ function whitePaintMask(M) {
 // Props (roadside barriers, drums, signs) are small CJP1 files packed by tools/model_prep/propbuild.py
 const PROPS = {};
 async function loadProps() {
-  for (const name of ['barrier', 'oil_drum', 'stop_sign', 'boulder', 'hoodoo', 'rock_arch', 'dead_tree']) {
+  for (const name of ['barrier', 'oil_drum', 'stop_sign', 'boulder', 'hoodoo', 'rock_arch', 'dead_tree', 'deb_wheel', 'deb_door', 'deb_bumper', 'deb_bonnet']) {
     try {
       let buf; const key = 'prop_' + name, emb = window.__hsxModels && window.__hsxModels[key];
       if (emb) { const b = atob(emb), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); buf = u.buffer; }
@@ -1866,7 +1866,7 @@ function placeProps() {
   const place = (name, list) => {
     const P = PROPS[name]; if (!P || !list.length) return;
     const im = new THREE.InstancedMesh(P.geo, P.mat, list.length), d = new THREE.Object3D();
-    list.forEach(([x, z, yaw, sc = 1], i) => { d.position.set(x, groundY(x, z), z); d.rotation.set(0, yaw, 0); d.scale.setScalar(sc); d.updateMatrix(); im.setMatrixAt(i, d.matrix); });
+    list.forEach(([x, z, yaw, sc = 1, dy = 0], i) => { d.position.set(x, groundY(x, z) + dy, z); d.rotation.set(0, yaw, 0); d.scale.setScalar(sc); d.updateMatrix(); im.setMatrixAt(i, d.matrix); });
     im.castShadow = true; im.receiveShadow = true; scene.add(im);
   };
   const OFF = ROAD_HALF + 3.6, bars = [], drums = [], pr = rng(4242);
@@ -1883,6 +1883,22 @@ function placeProps() {
     for (let k = 0; k < 2 + Math.floor(pr() * 2); k++) drums.push([dx + (pr() - 0.5) * 1.6, dz + (pr() - 0.5) * 1.6, pr() * 6.3]);
   }
   place('barrier', bars); place('oil_drum', drums);
+  // STOP signs just before the junction on your approach (you drive south down x = -LANE), one each side of the road,
+  // facing you; the posts are solid
+  if (PROPS.stop_sign) {
+    const sz = -(ROAD_HALF + 8), signs = [[-(ROAD_HALF + 2.3), sz, Math.PI, 0.85, 0.95], [ROAD_HALF + 2.3, sz, Math.PI, 0.85, 0.95]];
+    place('stop_sign', signs);
+    // clear any scrub that has grown up in front of a sign
+    const mm = new THREE.Matrix4(), pp = new THREE.Vector3(), zero = new THREE.Matrix4().makeScale(0, 0, 0);
+    for (const o of scene.children) if (o.userData.scrub) {
+      for (let i = 0; i < o.count; i++) { o.getMatrixAt(i, mm); pp.setFromMatrixPosition(mm); for (const [x, z] of signs) if (Math.hypot(pp.x - x, pp.z - z) < 3.2 || (Math.abs(pp.x - x) < 2.2 && pp.z < z && pp.z > z - 9)) { o.setMatrixAt(i, zero); break; } }
+      o.instanceMatrix.needsUpdate = true;
+    }
+    for (const [x, z] of signs) {
+      addStatic(new CANNON.Cylinder(0.09, 0.09, 2.6, 8), new THREE.Vector3(x, groundY(x, z) + 1.3, z), null, M_WALL, false);
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.05, 1.3, 8), metalGrey); pole.position.set(x, groundY(x, z) + 0.65, z); pole.castShadow = true; scene.add(pole);
+    }
+  }
   // Natural boulders replace the code-built rocks once the model is here; a few landmarks stand out in the desert
   const wr = rng(777), col = new THREE.Color(), d = new THREE.Object3D();
   if (PROPS.boulder) {
@@ -2711,6 +2727,25 @@ function detach(veh, mesh, dirOut, extraSpeed = 3, isWheel = false) {
   v.y += 2 + Math.random() * 2;
   const rest = isWheel ? mesh.userData.r : 0.12;
   addParticle(mesh, v, 12, isWheel ? new THREE.Vector3(0, Math.random() * 2, 0) : new THREE.Vector3(Math.random() * 6, Math.random() * 6, Math.random() * 6), rest, isWheel ? 1 : 0);
+}
+// Loose wreckage from the Meshy debris models (wheel, door, bumper, bonnet) flung out by heavy hits; doors and bonnets take the
+// colour of the car they came from. Capped so a big pile-up doesn't flood the scene.
+const looseDebris = [], debrisMats = {};
+function scatterDebris(point, v, speed, force = 0) {
+  if (!PROPS.deb_wheel) return;
+  if (!force) { if ((v.debrisT || 0) > realClock - 0.9 || Math.random() > Math.min(0.55, speed * 0.028)) return; v.debrisT = realClock; }
+  const kinds = ['deb_wheel', 'deb_door', 'deb_bumper', 'deb_bonnet'], n = force || (speed > 20 ? 2 : 1), col = (v.shardMat || glassMat).color;
+  for (let i = 0; i < n; i++) {
+    const name = kinds[Math.floor(Math.random() * kinds.length)], P = PROPS[name]; if (!P) continue;
+    let mat = P.mat;
+    if (name === 'deb_door' || name === 'deb_bonnet') { const key = name + col.getHexString(); mat = debrisMats[key] || (debrisMats[key] = Object.assign(P.mat.clone(), { color: col.clone().lerp(new THREE.Color('#ffffff'), 0.25) })); }
+    const m = new THREE.Mesh(P.geo, mat); m.position.copy(point); m.position.y += 0.4; m.castShadow = true; m.rotation.set(Math.random() * 6, Math.random() * 6, Math.random() * 6); scene.add(m);
+    const a = Math.random() * Math.PI * 2, bv = v.body ? v.body.velocity : { x: 0, y: 0, z: 0 }, out = 2.5 + Math.random() * Math.min(7, speed * 0.3);
+    addParticle(m, new THREE.Vector3(bv.x * 0.5 + Math.cos(a) * out, 2.5 + Math.random() * 3.5, bv.z * 0.5 + Math.sin(a) * out), 14 + Math.random() * 8,
+      new THREE.Vector3((Math.random() - 0.5) * 9, (Math.random() - 0.5) * 9, (Math.random() - 0.5) * 9), Math.min(...P.size) / 2, 0);
+    looseDebris.push(m);
+    if (looseDebris.length > 20) { const old = looseDebris.shift(), sh = shards.find((q) => q.mesh === old); if (sh) sh.life = 0; }
+  }
 }
 const smoke = [];
 function updateParticles(dt) {
@@ -3930,6 +3965,7 @@ function applyHit(h) {
   const paint = v.shardMat || glassMat;
   burst(h.point, n, paint, Math.min(9, 2 + h.vel * 0.3));
   if (h.vel > 4) burst(h.point, 6, null, 8, 'spark');
+  if (h.vel > 11) scatterDebris(h.point, v, h.vel);
   if (h.vel > 9) for (let i = 0; i < 3; i++) puff(h.point, h.isGround && !onRoad(h.point.x, h.point.z) ? 'dust' : 'grey');
   if (h.isGround && !onRoad(h.point.x, h.point.z)) dustCloud(h.point, 4, 2);
   if (h.vel > 13) shockRing(h.point, h.vel);
@@ -3943,7 +3979,7 @@ function applyHit(h) {
   const gained = addDamage(v, add);
   const o = v.tractor || v;
   if (gained > 0) {
-    if (o.ssev >= 1 && !o.flags.totalled) { o.flags.totalled = true; feed(o.label + ' · write-off', gained); }
+    if (o.ssev >= 1 && !o.flags.totalled) { o.flags.totalled = true; scatterDebris(h.point, v, 14, 2); feed(o.label + ' · write-off', gained); }
     else if (gained > 2500) feed(`${o.label} · ${ZONE_WORD[zone]}`, gained);
   }
   maybeIgnite(v, h);

@@ -9,8 +9,10 @@ from PIL import Image
 inp, out, height = sys.argv[1], sys.argv[2], float(sys.argv[3])
 tsz = int(sys.argv[sys.argv.index('--tex') + 1]) if '--tex' in sys.argv else 768
 d = read(inp); P = d['pos'].astype(np.float64)
-lo, hi = P.min(0), P.max(0); s = height / (hi[1] - lo[1])
-P = (P - [(lo[0] + hi[0]) / 2, lo[1], (lo[2] + hi[2]) / 2]) * s
+lo, hi = P.min(0), P.max(0)
+# --long: height arg is the longest side instead; --centre: origin at the middle (loose debris that tumbles) not the base
+s = height / ((hi - lo).max() if '--long' in sys.argv else (hi[1] - lo[1]))
+P = (P - [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2 if '--centre' in sys.argv else lo[1], (lo[2] + hi[2]) / 2]) * s
 N = np.clip(np.round(d['nrm'] * 127), -127, 127).astype(np.int8)
 im = Image.open(io.BytesIO(d['tex'])).convert('RGB'); im = im.resize((tsz, tsz), Image.LANCZOS); b = io.BytesIO(); im.save(b, 'JPEG', quality=82); tex = b.getvalue()
 idx = d['idx'].astype(np.uint16).reshape(-1)
