@@ -1309,7 +1309,7 @@ const avoidRoad = (x, z, m) => Math.abs(z) > m && routeDist(x, z) > m && Math.hy
       dummy.position.set(x, terrainH(x, z) + s * 0.15, z); dummy.rotation.set(0, wRng() * 6.3, 0); dummy.scale.set(s, s * (0.7 + wRng() * 0.6), s); dummy.updateMatrix();
       im.setMatrixAt(i, dummy.matrix); im.setColorAt(i, col.setHSL(0.04 + wRng() * 0.03, 0.42 + wRng() * 0.15, 0.32 + wRng() * 0.14));
     }
-    im.castShadow = true; im.receiveShadow = true; scene.add(im);
+    im.castShadow = true; im.receiveShadow = true; im.userData.procRock = true; scene.add(im);
   }
   // Scrub: creosote and bursage drawn as twiggy cut-out cards, crossed so they read from every side
   const scrubTex = (seed, leafy) => canvasTex(256, 256, (g, w, h) => {
@@ -1838,6 +1838,75 @@ function whitePaintMask(M) {
   mg.putImageData(K, 0, 0);
   const t = new THREE.CanvasTexture(mc); t.flipY = false; t.colorSpace = THREE.NoColorSpace; t.anisotropy = 4; M.mask = t;
   if (n) M.refLum = sum / n;
+}
+// Props (roadside barriers, drums, signs) are small CJP1 files packed by tools/model_prep/propbuild.py
+const PROPS = {};
+async function loadProps() {
+  for (const name of ['barrier', 'oil_drum', 'stop_sign', 'boulder', 'hoodoo', 'rock_arch', 'dead_tree']) {
+    try {
+      let buf; const key = 'prop_' + name, emb = window.__hsxModels && window.__hsxModels[key];
+      if (emb) { const b = atob(emb), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); buf = u.buffer; }
+      else { const r = await fetch(new URL('models/' + key + (window.__hsxModelExt || '.cjm'), document.baseURI)); if (!r.ok) continue; buf = await r.arrayBuffer(); }
+      const dv = new DataView(buf); if (dv.getUint32(0, true) !== 0x31504a43) continue; // 'CJP1'
+      const jl = dv.getUint32(4, true), H = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 8, jl))), base = 8 + jl;
+      const blob = (i, T) => { const [o, n] = H.blobs[i]; return new T(buf.slice(base + o, base + o + n)); };
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(blob(0, Float32Array), 3));
+      g.setAttribute('normal', new THREE.BufferAttribute(Float32Array.from(blob(1, Int8Array), (v) => Math.max(-1, v / 127)), 3));
+      g.setAttribute('uv', new THREE.BufferAttribute(blob(2, Float32Array), 2));
+      g.setIndex(new THREE.BufferAttribute(blob(3, Uint16Array), 1)); g.computeBoundingSphere();
+      const bm = await createImageBitmap(new Blob([blob(4, Uint8Array)], { type: 'image/jpeg' }), { imageOrientation: 'none' });
+      const t = new THREE.Texture(bm); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; t.needsUpdate = true;
+      PROPS[name] = { geo: g, mat: new THREE.MeshStandardMaterial({ map: t, roughness: 0.75, metalness: 0.1 }), size: H.size };
+    } catch (e) { console.warn('prop', name, e); }
+  }
+}
+// Roadside work-zone dressing at the junction: jersey barriers lining the verge (solid) and clusters of oil drums
+function placeProps() {
+  const place = (name, list) => {
+    const P = PROPS[name]; if (!P || !list.length) return;
+    const im = new THREE.InstancedMesh(P.geo, P.mat, list.length), d = new THREE.Object3D();
+    list.forEach(([x, z, yaw, sc = 1], i) => { d.position.set(x, groundY(x, z), z); d.rotation.set(0, yaw, 0); d.scale.setScalar(sc); d.updateMatrix(); im.setMatrixAt(i, d.matrix); });
+    im.castShadow = true; im.receiveShadow = true; scene.add(im);
+  };
+  const OFF = ROAD_HALF + 3.6, bars = [], drums = [], pr = rng(4242);
+  const solid = (x, z, yaw, size) => addStatic(new CANNON.Box(new CANNON.Vec3(size[0] / 2, size[1] / 2, size[2] / 2)), new THREE.Vector3(x, groundY(x, z) + size[1] / 2, z), new CANNON.Quaternion().setFromEuler(0, yaw, 0), M_WALL, false);
+  const bs = PROPS.barrier ? PROPS.barrier.size : [2.6, 0.85, 0.7];
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) for (const along of ['x', 'z']) {
+    if (pr() < 0.25) continue;                                  // leave a few gaps so it doesn't look like a fence
+    const n = 2 + Math.floor(pr() * 3), start = 24 + pr() * 14;
+    for (let k = 0; k < n; k++) {
+      const a = start + k * (bs[0] + 0.05), x = along === 'x' ? sx * a : sz * OFF, z = along === 'x' ? sz * OFF : sx * a, yaw = along === 'x' ? 0 : Math.PI / 2;
+      bars.push([x, z, yaw]); solid(x, z, yaw, [along === 'x' ? bs[0] : bs[2], bs[1], along === 'x' ? bs[2] : bs[0]]);
+    }
+    const ea = start - 1.4, dx = along === 'x' ? sx * ea : sz * (OFF + 0.2), dz = along === 'x' ? sz * (OFF + 0.2) : sx * ea;
+    for (let k = 0; k < 2 + Math.floor(pr() * 2); k++) drums.push([dx + (pr() - 0.5) * 1.6, dz + (pr() - 0.5) * 1.6, pr() * 6.3]);
+  }
+  place('barrier', bars); place('oil_drum', drums);
+  // Natural boulders replace the code-built rocks once the model is here; a few landmarks stand out in the desert
+  const wr = rng(777), col = new THREE.Color(), d = new THREE.Object3D();
+  if (PROPS.boulder) {
+    for (const o of scene.children.filter((c) => c.userData.procRock)) { scene.remove(o); }
+    const N = 190, B = PROPS.boulder, im = new THREE.InstancedMesh(B.geo, B.mat, N);
+    for (let i = 0; i < N; i++) {
+      let x, z; do { x = (wr() - 0.5) * 1400; z = (wr() - 0.5) * 1400; } while (!avoidRoad(x, z, 22) || Math.hypot(x, z) < 30);
+      const s = wr() < 0.08 ? 3 + wr() * 5 : 0.35 + wr() * 1.6;
+      d.position.set(x, terrainH(x, z) - s * 0.12, z); d.rotation.set(0, wr() * 6.3, 0); d.scale.set(s * (0.9 + wr() * 0.3), s * (0.7 + wr() * 0.5), s * (0.9 + wr() * 0.3)); d.updateMatrix();
+      im.setMatrixAt(i, d.matrix); im.setColorAt(i, col.setHSL(0.03 + wr() * 0.04, 0.2 + wr() * 0.25, 0.55 + wr() * 0.3));
+    }
+    im.castShadow = true; im.receiveShadow = true; scene.add(im);
+  }
+  const far = (name, n, r0, r1, s0, s1, keep) => {
+    const P = PROPS[name]; if (!P) return; const list = [];
+    for (let i = 0; i < n; i++) {
+      let x, z, tries = 0; do { const r = r0 + wr() * (r1 - r0), a = wr() * Math.PI * 2; x = Math.cos(a) * r; z = Math.sin(a) * r; } while (!avoidRoad(x, z, keep) && ++tries < 50);
+      list.push([x, z, wr() * 6.3, s0 + wr() * (s1 - s0)]);
+    }
+    const im = new THREE.InstancedMesh(P.geo, P.mat, list.length);
+    list.forEach(([x, z, yaw, sc], i) => { d.position.set(x, terrainH(x, z) - 0.2 * sc, z); d.rotation.set(0, yaw, 0); d.scale.setScalar(sc); d.updateMatrix(); im.setMatrixAt(i, d.matrix); });
+    im.castShadow = true; im.receiveShadow = true; scene.add(im);
+  };
+  far('hoodoo', 7, 160, 620, 0.7, 1.4, 70); far('rock_arch', 4, 220, 640, 0.8, 1.5, 80); far('dead_tree', 22, 40, 480, 0.8, 1.3, 25);
 }
 async function loadModels() {
   for (const name of ['estate', 'fastback', 'coupe', 'bus', 'boxtruck', 'hauler_tractor', 'hauler_trailer', 'pickup', 'tanker_tractor', 'tanker_trailer', 'player']) {
@@ -5558,6 +5627,8 @@ $('#tuneDebug').addEventListener('change', (e) => { $('#debug').hidden = !e.targ
 
 // Idle scene behind the start card: traffic flowing through the junction
 await loadModels();
+await loadProps();
+placeProps();
 buildRun();
 let idleOn = false;
 function idle() {
