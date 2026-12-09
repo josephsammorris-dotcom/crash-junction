@@ -1833,6 +1833,26 @@ function pickupDetails(parts, inner, P, L, W, B, colour, paint) {
    be resprayed. Made from 3D models (Meshy, CC BY 4.0) by tools in the repo: see models/README. */
 const MODELS = {};
 const MODEL_SCALE = {};
+// Models whose white paint (a box truck's box, a trailer, a tanker's cab) wasn't marked as resprayable in the file: find it
+// from the colour texture itself (bright, nearly colourless texels that aren't already marked) and add it to the paint mask
+const WHITE_PAINT = new Set(['boxtruck', 'hauler_trailer', 'tanker_tractor']);
+function whitePaintMask(M) {
+  const tx = M.tex.image, mk = M.mask.image, w = tx.width, h = tx.height;
+  const mkCanvas = (im) => { const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(im, 0, 0, w, h); return [c, g, g.getImageData(0, 0, w, h)]; };
+  const [, , T] = mkCanvas(tx), [mc, mg, K] = mkCanvas(mk), td = T.data, kd = K.data;
+  let sum = 0, n = 0;
+  for (let i = 0; i < td.length; i += 4) {
+    const r = td[i], g = td[i + 1], b = td[i + 2], mx = Math.max(r, g, b), mn = Math.min(r, g, b), lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+    if (kd[i + 1] < 40 && kd[i] < 200) { // not already gloss or paint
+      const white = Math.min(1, Math.max(0, (lum - 0.66) / 0.1)) * Math.min(1, Math.max(0, (0.13 - (mx - mn) / Math.max(mx, 1)) / 0.05));
+      if (white > 0) kd[i] = Math.max(kd[i], Math.round(white * 255));
+    }
+    if (kd[i] > 128) { sum += lum; n++; }
+  }
+  mg.putImageData(K, 0, 0);
+  const t = new THREE.CanvasTexture(mc); t.flipY = false; t.colorSpace = THREE.NoColorSpace; t.anisotropy = 4; M.mask = t;
+  if (n) M.refLum = sum / n;
+}
 async function loadModels() {
   for (const name of ['estate', 'fastback', 'coupe', 'bus', 'boxtruck', 'hauler_tractor', 'hauler_trailer', 'pickup', 'tanker_tractor', 'tanker_trailer', 'player']) {
     try {
@@ -1864,6 +1884,7 @@ async function loadModels() {
         wheels: H.wheels.map((w) => ({ ...w, geo: scl(geo(w.geo)) })),
         r: H.r, refLum: H.refLum, cab: H.cab, busSeats: H.busSeats, rigSeats: H.rigSeats, tex: await img(H.tex, true), mask: await img(H.mask, false),
       };
+      if (WHITE_PAINT.has(name)) whitePaintMask(MODELS[name]);
     } catch (e) { console.warn('model', name, e); }
   }
   if (window.__hsxModelExt) { // test builds: say how many models arrived
@@ -2301,7 +2322,8 @@ function buildTruck(type, colour, t, parts, inner) {
   }
 }
 // Trailer: 53 ft dry van or a polished fuel tank, with landing legs and a tandem axle
-function buildTrailer(tank, t, parts, inner) {
+function buildTrailer(tank, t, parts, inner, colour) {
+  if (buildModelCar(tank ? 'tanker_trailer' : 'hauler_trailer', colour, t, parts, inner)) return;
   const L = t.L, W = t.W, H = t.H, B = -H / 2;
   if (!tank) {
     registerDeform(parts, roundedDense(W, H - 1.25, L, 0.06, 0.45), paintMat('#eeeeec', 0.15, 0.4), 0, B + 1.25 + (H - 1.25) / 2, 0, inner).userData.band = [B + 1.5, B + H - 0.16, true];
@@ -2350,6 +2372,9 @@ function buildTrailer(tank, t, parts, inner) {
   mudFlaps(inner, W, B + 0.38, [-L / 2 + 0.6]);
   part(inner, new THREE.BoxGeometry(0.32, 0.16, 0.02), plateMat, 0.6, B + 0.85, -L / 2 - 0.03).rotation.y = Math.PI;
 }
+// Semi-trailer boxes are mostly white, with some in the colours road haulage uses; the same rig always gets the same one
+const TRAILER_COLOURS = ['#EEEEEC', '#EEEEEC', '#EEEEEC', '#ECEEEF', '#B9BDC2', '#335F8E', '#9E2219', '#2C4434'];
+function trailerColour(colour, type) { let h = 7; for (const ch of colour + type) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return TRAILER_COLOURS[h % TRAILER_COLOURS.length]; }
 function buildVehicle(type, colour, isPlayer = false, tOv = null) {
   let t = isPlayer ? PT : tOv || TYPES[type];
   if (!isPlayer && type === 'car' && !tOv) t = CAR_T[(Math.random() * 3) | 0];
@@ -2364,7 +2389,7 @@ function buildVehicle(type, colour, isPlayer = false, tOv = null) {
   if (t.trailer) {
     const T = mk(); T.inner.position.y = t.trailer.H * COM_DROP;
     BUILD.B = -t.trailer.H / 2;
-    buildTrailer(!!t.trailer.tank, t.trailer, T.parts, T.inner);
+    buildTrailer(!!t.trailer.tank, t.trailer, T.parts, T.inner, trailerColour(colour, type));
     scene.add(T.outer);
     out.trailer = { group: T.outer, inner: T.inner, parts: T.parts, shardMat: new THREE.MeshStandardMaterial({ color: t.trailer.tank ? '#c9ced3' : '#eeeeec', metalness: 0.5, roughness: 0.4 }) };
     T.parts.detailRef = detailList(T.parts, T.inner);
