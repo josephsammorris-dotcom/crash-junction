@@ -485,7 +485,7 @@ body.padmode .kb-only, body.padmode .tk-only { display: none; } body.padmode .pa
 <script type="importmap">{"imports":{"three":"./vendor/three/build/three.module.js","three/addons/":"./vendor/three/examples/jsm/","cannon-es":"./vendor/cannon-es.js"}}</script>
 <script type="module">
 const $ = (s) => document.querySelector(s);
-let THREE, CANNON, Sky, EffectComposer, RenderPass, GTAOPass, UnrealBloomPass, OutputPass, ShaderPass, BGU, RoundedBoxGeometry;
+let THREE, CANNON, Sky, EffectComposer, RenderPass, GTAOPass, UnrealBloomPass, OutputPass, ShaderPass, BGU, RoundedBoxGeometry, GLTFLoader;
 try {
   const m = await Promise.all([
     import('three'), import('cannon-es'),
@@ -494,10 +494,12 @@ try {
     import('three/addons/postprocessing/GTAOPass.js'), import('three/addons/postprocessing/UnrealBloomPass.js'),
     import('three/addons/postprocessing/OutputPass.js'), import('three/addons/postprocessing/ShaderPass.js'),
     import('three/addons/utils/BufferGeometryUtils.js'), import('three/addons/geometries/RoundedBoxGeometry.js'),
+    import('three/addons/loaders/GLTFLoader.js'),
   ]);
   [THREE, CANNON] = m;
   ({ Sky } = m[2]); ({ EffectComposer } = m[3]); ({ RenderPass } = m[4]); ({ GTAOPass } = m[5]);
   ({ UnrealBloomPass } = m[6]); ({ OutputPass } = m[7]); ({ ShaderPass } = m[8]); BGU = m[9]; ({ RoundedBoxGeometry } = m[10]);
+  ({ GLTFLoader } = m[11]);
 } catch (e) {
   const d = document.createElement('div');
   d.className = 'err';
@@ -1403,7 +1405,24 @@ const avoidRoad = (x, z, m) => Math.abs(z) > m && routeDist(x, z) > m && Math.hy
   };
   [[-900, 700, 260, 120], [600, 1100, 180, 150], [1300, 200, 300, 110], [-1300, -300, 220, 140], [200, -1500, 340, 160], [-650, -1150, 90, 170],
    [1050, -900, 120, 190], [-200, 1550, 400, 120], [1600, 1300, 260, 140], [-1700, 900, 160, 180]].forEach(([x, z, r, h], i) => mesa(x, z, r, h, i * 1.7));
-  mesa(-ROUTE_R, ROUTE_S2Z, 17, 30, 4.2); // the butte you go round on the approach: it hides what's coming the other way
+  // PROTOTYPE: the nearby butte replaced with a real Meshy-generated rock (sculpted hoodoo geometry + PBR sandstone
+  // texture) instead of the noisy cylinder, to compare fidelity up close where it matters most.
+  (async () => {
+    try {
+      const rockURL = (window.__hsxModelURLs && window.__hsxModelURLs.rock_butte) || new URL('models/rock_butte.glb', document.baseURI).href;
+      const gltf = await new GLTFLoader().loadAsync(rockURL);
+      const root = gltf.scene;
+      const box = new THREE.Box3().setFromObject(root);
+      const size = box.getSize(new THREE.Vector3());
+      const RX = -ROUTE_R, RZ = ROUTE_S2Z, R = 17, H = 30;
+      const scl = Math.max(R * 2 / Math.max(size.x, size.z), H / size.y);
+      root.scale.setScalar(scl);
+      root.position.set(RX, terrainH(RX, RZ) - box.min.y * scl, RZ);
+      root.rotation.y = 4.2;
+      root.traverse((o) => { if (o.isMesh) { o.castShadow = o.receiveShadow = true; if (o.material) o.material.envMapIntensity = 0.5; } });
+      scene.add(root);
+    } catch (e) { console.error('rock_butte.glb failed to load, falling back to procedural mesa:', e); mesa(-ROUTE_R, ROUTE_S2Z, 17, 30, 4.2); }
+  })();
 }
 
 /* ------------------------------------------------------------------ vehicle meshes: sculpted, deformable bodies */
@@ -1793,7 +1812,7 @@ async function loadModels() {
       let buf;
       const emb = window.__hsxModels && window.__hsxModels[name];
       if (emb) { const b = atob(emb), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); buf = u.buffer; }
-      else { const r = await fetch(new URL('models/' + name + (window.__hsxModelExt || '.cjm'), document.baseURI)); if (!r.ok) continue; buf = await r.arrayBuffer(); }
+      else { const u = (window.__hsxModelURLs && window.__hsxModelURLs[name]) || new URL('models/' + name + (window.__hsxModelExt || '.cjm'), document.baseURI); const r = await fetch(u); if (!r.ok) continue; buf = await r.arrayBuffer(); }
       const dv = new DataView(buf); if (dv.getUint32(0, true) !== 0x324d4a43) continue; // 'CJM2'
       const jl = dv.getUint32(4, true), H = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 8, jl))), base = 8 + jl;
       const blob = (i, T) => { const [o, n] = H.blobs[i]; return new T(buf.slice(base + o, base + o + n)); };
