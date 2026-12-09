@@ -2673,7 +2673,7 @@ class SpritePool {
 }
 const softPool = new SpritePool(2600, softTex, false);
 const sparkPool = new SpritePool(1200, sparkTex, true);
-const firePool = new SpritePool(3200, softTex, true, true);
+const firePool = new SpritePool(3200, softTex, true);
 const particleSys = { setScale(s) { softPool.setScale(s); sparkPool.setScale(s); firePool.setScale(s); windPool.setScale(s); lampPool.setScale(s); } };
 const lin = (hex) => new THREE.Color(hex);
 const PUFF = {
@@ -4130,10 +4130,9 @@ function flamePoint(u, out) {
 }
 function emitFlame(p, big, I) {
   const hot = fireRng() < 0.4, j = () => fireRng() - 0.5;
-  const sz = (big ? 2.4 : 1.45) * (0.6 + I * 0.7) * (0.7 + fireRng() * 0.6);   // each flame tongue stands on its emission point
-  firePool.emit({ x: p.x, y: p.y + sz * 0.38, z: p.z, vx: j() * 0.8, vy: 2.6 + fireRng() * 2.6, vz: j() * 0.8,
+  firePool.emit({ x: p.x, y: p.y, z: p.z, vx: j() * 0.8, vy: 2.2 + fireRng() * 2.4, vz: j() * 0.8,
     r: hot ? 6.5 : 4.6, gC: hot ? 3.0 : 1.3, b: hot ? 0.9 : 0.22,
-    s0: sz, s1: sz * 0.45, a: 0.9, life: 0.55 + fireRng() * 0.55, drag: 0.9, wind: 0.7, g: 0 });
+    s0: (big ? 1.8 : 1.1) * (0.6 + I * 0.6) * (0.7 + fireRng() * 0.6), s1: 0.25, a: 0.85, life: 0.45 + fireRng() * 0.45, drag: 0.9, wind: 0.7, g: 0 });
   // glowing embers lifting off the fire and drifting downwind (Math.random: purely visual, leaves the seeded fire stream alone)
   if (Math.random() < 0.3 * I + 0.05) {
     const h = 1.5 + Math.random() * 2.5;
@@ -4152,22 +4151,18 @@ function charUnit(u, k) {
 }
 // Fire on the ground: a flickering orange pool of light under a burning vehicle, and the soot scorch it leaves behind
 const flatGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2); SHARED_GEO.add(flatGeo);
-const glowTex = canvasTex(128, 128, (g, w, h) => { const gr = g.createRadialGradient(64, 64, 0, 64, 64, 64); gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.4, 'rgba(255,255,255,0.4)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, w, h); }, {});
-const glowProto = new THREE.MeshBasicMaterial({ map: glowTex, color: '#ff6a18', transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0, polygonOffset: true, polygonOffsetFactor: -9, polygonOffsetUnits: -9 });
 const scorchProto = new THREE.MeshBasicMaterial({ map: softTex, color: '#040303', transparent: true, depthWrite: false, opacity: 0, polygonOffset: true, polygonOffsetFactor: -8, polygonOffsetUnits: -8 });
 const fireGrounds = [];
 function clearFireGrounds() { for (const m of fireGrounds) { m.parent?.remove(m); m.material.dispose(); } fireGrounds.length = 0; }
 function fireGround(u, I) {
   const b = u.body.position, q = u.body.quaternion, yaw = 2 * Math.atan2(q.y, q.w), gy = groundY(b.x, b.z);
-  if (!u.fireGlow) {
-    const gm = new THREE.Mesh(flatGeo, glowProto.clone()); gm.renderOrder = 2.7; gm.frustumCulled = false; scene.add(gm); u.fireGlow = gm; fireGrounds.push(gm);
+  if (!u.scorch) {
     const sm = new THREE.Mesh(flatGeo, scorchProto.clone()); sm.renderOrder = 2.4; sm.frustumCulled = false; scene.add(sm); u.scorch = sm; fireGrounds.push(sm); u.scorchRot = (Math.random() - 0.5) * 0.5;
   }
-  const flick = 0.78 + 0.14 * Math.sin(realClock * 17 + b.x) + 0.08 * Math.sin(realClock * 41 + b.z * 3), L = u.t.L, W = u.t.W;
-  u.fireGlow.position.set(b.x, gy + 0.12, b.z); u.fireGlow.rotation.y = yaw; u.fireGlow.scale.set(L * 2.3, 1, W * 3.4); u.fireGlow.material.opacity = Math.min(1, I * 1.1) * flick * 0.75; u.fireGlow.visible = true;
+  const L = u.t.L, W = u.t.W;
   u.scorch.position.set(b.x, gy + 0.08, b.z); u.scorch.rotation.y = yaw + u.scorchRot; u.scorch.scale.set(L * 1.5, 1, W * 2.0); u.scorch.material.opacity = Math.min(0.62, (u.fire ? u.fire.age : 20) * 0.07);
 }
-function fireGroundOff(u) { if (u.fireGlow) u.fireGlow.visible = false; }
+function fireGroundOff(u) {}
 // Heat shimmer: the air above big fires bends the picture (a full-screen pass, so only on the higher quality levels)
 const shimmer = new ShaderPass({
   uniforms: { tDiffuse: { value: null }, uTime: { value: 0 }, uAspect: { value: 1 }, uN: { value: 0 }, uSrc: { value: [new THREE.Vector4(), new THREE.Vector4(), new THREE.Vector4(), new THREE.Vector4()] } },
