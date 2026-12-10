@@ -4384,7 +4384,7 @@ function updateFires(dt) {
     const left = F.life - F.age;
     if (left <= 0) { fireGroundOff(u); burnOut(u); continue; }
     if (left < 3.5 && !u.gutted && !(WRECK[u.type] && PROPS[WRECK[u.type]])) gutVehicle(u);
-    else if (left < 7.5 && !u.wreck && !u.wreckTried) { u.wreckTried = true; wreckShell(u, true); } // the swap happens behind the last of the flames
+    else if (F.age > 1 && !u.wreck && !u.wreckTried) { u.wreckTried = true; wreckShell(u, true); } // the swap happens behind the last of the flames
     F.I = Math.min(1, F.I + dt / (u.isTank ? 2.5 : 5), left / 5); // dies down over its last 5 s
     fireGround(u, F.I);
     addDamage(u, 0.06 * F.I * dt, true);
@@ -4589,7 +4589,7 @@ function wreckShell(u, fade = false) {
     // dissolve the burnt shell in over the car while black smoke rolls off it, then drop the car's own meshes
     m.material = P.mat.clone(); m.material.transparent = true; m.material.opacity = 0; m.renderOrder = 2;
     for (const o of old) if (o.isLight) o.visible = false;
-    wrap.userData.fade = { t: 0, old: old.filter((o) => o.isMesh), mat: m.material };
+    wrap.userData.fade = { t: 0, dur: Math.max(6.5, (u.fire ? u.fire.life : 15) - 2.5), old: old.filter((o) => o.isMesh), mat: m.material };
     fadingWrecks.push(wrap);
     for (let i = 0; i < 5; i++) { flamePoint(u, _fp); _fp.y += 0.6; puff(_fp, 'black'); }
   } else for (const o of old) o.visible = false;
@@ -4599,7 +4599,7 @@ const fadingWrecks = [];
 function updateWreckFades(dt) {
   for (let i = fadingWrecks.length - 1; i >= 0; i--) {
     const w = fadingWrecks[i], f = w.userData.fade;
-    f.t += dt; const k = Math.min(1, f.t / 6.5);
+    f.t += dt; const k = Math.min(1, f.t / f.dur);
     f.mat.opacity = k * k * (3 - 2 * k);
     if (k >= 1) { for (const o of f.old) o.visible = false; f.mat.transparent = false; f.mat.opacity = 1; fadingWrecks.splice(i, 1); }
   }
