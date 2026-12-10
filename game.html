@@ -1938,7 +1938,7 @@ function whitePaintMask(M) {
 // Props (roadside barriers, drums, signs) are small CJP1 files packed by tools/model_prep/propbuild.py
 const PROPS = {};
 async function loadProps() {
-  for (const name of ['barrier', 'oil_drum', 'stop_sign', 'boulder', 'hoodoo', 'rock_arch', 'dead_tree', 'deb_wheel', 'deb_door', 'deb_bumper', 'deb_bonnet', 'burnt_car', 'burnt_pickup', 'burnt_bus', 'burnt_truck', 'burnt_boxtruck']) {
+  for (const name of ['barrier', 'oil_drum', 'stop_sign', 'boulder', 'hoodoo', 'rock_arch', 'dead_tree', 'deb_wheel', 'deb_door', 'deb_bumper', 'deb_bonnet', 'burnt_car', 'burnt_pickup', 'burnt_bus', 'burnt_truck', 'burnt_boxtruck', 'gas_station', 'barn', 'windmill', 'water_tower']) {
     try {
       let buf; const key = 'prop_' + name, emb = window.__hsxModels && window.__hsxModels[key];
       if (emb) { const b = atob(emb), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); buf = u.buffer; }
@@ -1989,45 +1989,12 @@ function placeRoadside() {
   const metal = new THREE.MeshStandardMaterial({ color: '#9aa0a3', roughness: 0.55, metalness: 0.6 }), rust = new THREE.MeshStandardMaterial({ color: '#8a5a3a', roughness: 0.85, metalness: 0.3 });
   const box = (g, w, h, d, m, x, y, z, ry = 0) => { const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); o.position.set(x, y, z); o.rotation.y = ry; o.castShadow = true; o.receiveShadow = true; g.add(o); return o; };
   const at = (g, x, z, yaw) => { g.position.set(x, groundY(x, z) + 0.02, z); g.rotation.y = yaw; scene.add(g); };
-  // gas station: store, canopy on posts, two pumps, a tall price sign
-  {
-    const g = new THREE.Group();
-    box(g, 12, 4, 7, stucco, 0, 2, -6); box(g, 12.6, 0.35, 7.6, roofM, 0, 4.15, -6);
-    const win = new THREE.MeshStandardMaterial({ color: '#27323a', roughness: 0.2, metalness: 0.4, envMapIntensity: 1.2 });
-    box(g, 8, 1.7, 0.1, win, 0, 2.1, -2.45);
-    box(g, 14, 0.45, 9, new THREE.MeshStandardMaterial({ color: '#e6e3dc', roughness: 0.7 }), 0, 4.9, 5);
-    box(g, 14.05, 0.18, 9.05, new THREE.MeshStandardMaterial({ color: '#c0392b', roughness: 0.6 }), 0, 4.62, 5);
-    for (const [px, pz] of [[-6, 1], [6, 1], [-6, 9], [6, 9]]) box(g, 0.35, 4.7, 0.35, stucco, px, 2.35, pz);
-    for (const px of [-2.5, 2.5]) { box(g, 0.7, 1.5, 0.5, new THREE.MeshStandardMaterial({ color: '#b83a2e', roughness: 0.5 }), px, 0.75, 5); box(g, 0.5, 0.35, 0.05, win, px, 1.15, 5.28); }
-    box(g, 0.3, 9, 0.3, metal, 8.5, 4.5, 12);
-    const sgn = new THREE.Mesh(new THREE.BoxGeometry(3.2, 2.2, 0.3), new THREE.MeshStandardMaterial({ map: canvasTex(256, 192, (c, w, h) => { c.fillStyle = '#f2c230'; c.fillRect(0, 0, w, h); c.fillStyle = '#b3261e'; c.fillRect(0, 0, w, 60); c.fillStyle = '#fff'; c.font = 'bold 44px sans-serif'; c.textAlign = 'center'; c.fillText('GAS', w / 2, 46); c.fillStyle = '#222'; c.font = 'bold 30px monospace'; c.fillText('REG 3.89', w / 2, 112); c.fillText('DSL 4.29', w / 2, 158); }, {}), roughness: 0.6 }));
-    sgn.position.set(8.5, 8.6, 12); sgn.castShadow = true; g.add(sgn);
-    at(g, -74, -24, Math.atan2(74, 24) + Math.PI);
-  }
-  // barn and windmill
-  {
-    const g = new THREE.Group(), red = new THREE.MeshStandardMaterial({ color: '#8b3a2b', roughness: 0.95 });
-    box(g, 10, 5, 14, red, 0, 2.5, 0);
-    const shp = new THREE.Shape(); shp.moveTo(-5.4, 0); shp.lineTo(5.4, 0); shp.lineTo(0, 3.4); shp.closePath();
-    const roof = new THREE.Mesh(new THREE.ExtrudeGeometry(shp, { depth: 14.6, bevelEnabled: false }), roofM); roof.position.set(0, 5, -7.3); roof.castShadow = true; g.add(roof);
-    box(g, 3, 3.4, 0.1, new THREE.MeshStandardMaterial({ color: '#3a2a22', roughness: 0.9 }), 0, 1.7, 7.05);
-    at(g, -132, -46, 0.5);
-    const w = new THREE.Group(); // windmill: lattice tower and a rotor
-    for (const [sx, sz] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.1, 12.4, 6), metal); leg.position.set(sx * 0.9, 6, sz * 0.9); leg.rotation.set(sz * -0.07, 0, sx * 0.07); leg.castShadow = true; w.add(leg); }
-    const rotor = new THREE.Group(); rotor.position.set(0, 12.6, 1.0);
-    for (let i = 0; i < 12; i++) { const b = new THREE.Mesh(new THREE.BoxGeometry(0.45, 1.9, 0.03), metal); const a = i / 12 * Math.PI * 2; b.position.set(Math.sin(a) * 1.5, Math.cos(a) * 1.5, 0); b.rotation.z = -a; b.castShadow = true; rotor.add(b); }
-    w.add(rotor); box(w, 0.2, 1.2, 3, metal, 0, 12.6, -0.8);
-    const sp = 0.0004 + rr() * 0.0002; rotor.onBeforeRender = () => { rotor.rotation.z = performance.now() * sp; };
-    at(w, -112, -58, 0.4);
-  }
-  // water tower
-  {
-    const g = new THREE.Group();
-    for (let i = 0; i < 4; i++) { const a = i * Math.PI / 2 + Math.PI / 4, l = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 11, 6), rust); l.position.set(Math.cos(a) * 2.2, 5.5, Math.sin(a) * 2.2); l.rotation.set(Math.sin(a) * 0.1, 0, -Math.cos(a) * 0.1); l.castShadow = true; g.add(l); }
-    const tank = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 3.2, 4.6, 20), rust); tank.position.y = 13.3; tank.castShadow = true; g.add(tank);
-    const cone = new THREE.Mesh(new THREE.ConeGeometry(3.4, 1.8, 20), roofM); cone.position.y = 16.5; cone.castShadow = true; g.add(cone);
-    at(g, 126, -38, 0);
-  }
+  // Meshy models, grounded and scaled to real-world size
+  const mput = (name, x, z, yaw) => { const P = PROPS[name]; if (!P) return; const m = new THREE.Mesh(P.geo, P.mat); m.position.set(x, groundY(x, z) - 0.05, z); m.rotation.y = yaw; m.castShadow = true; m.receiveShadow = true; scene.add(m); };
+  mput('gas_station', -82, -34, Math.atan2(82, 34));
+  mput('barn', -158, -26, 0.6);
+  mput('windmill', -132, -30, 0.9);
+  mput('water_tower', 126, -38, 0.3);
 }
 // Roadside work-zone dressing at the junction: jersey barriers lining the verge (solid) and clusters of oil drums
 function placeProps() {
@@ -5930,6 +5897,8 @@ function idle() {
 }
 idle();
 audioInit(); // starts suspended until the player's first touch or key (browser rule); the music decodes meanwhile
+await loadStage('Warming up…'); // compile every shader and draw a few frames now, so the first run isn't jerky
+try { renderer.compile(scene, camera); for (let i = 0; i < 3; i++) { composer.render(); await new Promise((r) => requestAnimationFrame(r)); } } catch (e) { console.warn('warm-up', e); }
 requestAnimationFrame(frame);
 { const sp = $('#splash'); sp.classList.add('ready'); $('#loadMsg').hidden = true; $('#pressMsg').hidden = false; } // everything is built: now it can be started
 
