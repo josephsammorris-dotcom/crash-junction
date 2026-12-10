@@ -2101,7 +2101,9 @@ async function loadModels() {
       H.r *= SC[1];
       MODELS[name] = {
         parts: H.parts.map((p) => ({ ...p, geo: scl(geo(p.geo)) })),
-        wheels: H.wheels.map((w) => ({ ...w, geo: scl(geo(w.geo)) })),
+        // wheel meshes were cut out of the car with their centre a few cm off the axle: spun about the pivot they run eccentric and wobble.
+        // Re-centre each on the middle of its tyre (in y and z) and move the pivot to match, so the visible wheel stays put.
+        wheels: H.wheels.map((w) => { const g = scl(geo(w.geo)); g.computeBoundingBox(); const bb = g.boundingBox, cy = (bb.min.y + bb.max.y) / 2, cz = (bb.min.z + bb.max.z) / 2; g.translate(0, -cy, -cz); g.computeBoundingSphere(); return { ...w, geo: g, y: w.y + cy, z: w.z + cz }; }),
         r: H.r, refLum: H.refLum, cab: H.cab, busSeats: H.busSeats, rigSeats: H.rigSeats, tex: await img(H.tex, true), mask: await img(H.mask, false),
       };
       if (WHITE_PAINT.has(name)) whitePaintMask(MODELS[name]);
@@ -3308,6 +3310,20 @@ function inBox(v) {
   const cS = v.lane.stopS + ROAD_HALF + 2.1;
   return rearS(v) - 0.5 < cS + BOX && v.s + v.t.L / 2 + 0.5 > cS - BOX;
 }
+// Safety net for the junction: whatever the lights and the yellow box say, a driven vehicle never steers its kinematic body
+// into another one that is in its path (stopped, crawling or crossing). Returns the clear distance ahead, or null.
+let vehUid = 0;
+function pathConflict(v, o) {
+  const hv = v.hd || v.lane.dir, ho = o.hd || o.lane.dir;
+  const dx = o.body.position.x - v.body.position.x, dz = o.body.position.z - v.body.position.z;
+  const a = dx * hv.x + dz * hv.z; if (a <= 0 || a > 45) return null;
+  const l = dx * -hv.z + dz * hv.x;
+  const c = Math.abs(hv.x * ho.x + hv.z * ho.z), sn = Math.sqrt(Math.max(0, 1 - c * c));
+  const Lo = o.t.L + (o.trailer ? o.trailer.t.L : 0) * 0.5, Wo = o.t.W;
+  const extA = c * Lo / 2 + sn * Wo / 2, extL = sn * Lo / 2 + c * Wo / 2;
+  if (Math.abs(l) > v.t.W / 2 + extL + 0.5) return null;
+  return a - v.t.L / 2 - extA;
+}
 function updateTraffic(dt, live) {
   lightTime += dt;
   const boxBusy = { EW: false, NS: false };
@@ -3323,6 +3339,15 @@ function updateTraffic(dt, live) {
       if (i > 0) { const lead = list[i - 1]; gap = rearS(lead) - (v.s + v.t.L / 2); }
       const front = v.s + v.t.L / 2;
       if (v.hazGap < Infinity) gap = Math.min(gap, v.hazGap - 1.5); // wreckage ahead, seen in time
+      if (!window.__noConflict && Math.abs(v.body.position.x) < 45 && Math.abs(v.body.position.z) < 45) {
+        for (const o of vehicles) {
+          if (o === v || o.tractor || o.state !== 'driven' || o.lane === L) continue;
+          const g = pathConflict(v, o);
+          if (g == null) continue;
+          if ((v.uid ??= ++vehUid) < (o.uid ??= ++vehUid) && pathConflict(o, v) != null) continue; // head-on tie: the older one goes first
+          gap = Math.min(gap, g - 0.5);
+        }
+      }
       // on the approach you're just another car: traffic behind you doesn't drive into your back, and oncoming
       // traffic brakes (and leans on the horn) if you're coming at it on its side of the road
       if (live && !player.crashed && v.hd && (L.id === 'dn' || (L.pts && !inZone(player.body.position)))) {
@@ -4270,8 +4295,8 @@ function ignite(u, I0 = 0.15) {
 function maybeIgnite(u, h) {
   // how hard the tank has been hit decides how violently it goes: speed and damage both count
   if (u.isTank && h.vel >= 6) u.boomPow = Math.max(u.boomPow || 0, Math.min(1, (h.vel - 6) / 20 * 0.6 + Math.min(1, u.sev) * 0.5));
-  if (u.fire || h.vel < 9) return;
-  if (u.isTank && u.sev > 0.45) {
+  if (u.fire || h.vel < 11) return;
+  if (u.isTank && u.sev > 0.55 && h.vel >= 13) {
     ignite(u, 0.3);
     // a ruptured tank burns for sure, but only some go up, more often after a harder hit, and not straight away
     const pw = u.boomPow || 0.3;
@@ -4279,7 +4304,7 @@ function maybeIgnite(u, h) {
     u.fuse = 5 + fireRng() * 4 + (1 - pw) * 3;
     return;
   }
-  if (u.sev >= 0.75 && fireRng() < Math.min(0.3, 0.04 + (u.sev - 0.75) * 0.25 + Math.max(0, h.vel - 16) * 0.02)) ignite(u);
+  if (u.sev >= 0.85 && fireRng() < Math.min(0.14, 0.012 + (u.sev - 0.85) * 0.12 + Math.max(0, h.vel - 18) * 0.008)) ignite(u);
 }
 const _fp = new THREE.Vector3(), _fq = new THREE.Quaternion();
 function flamePoint(u, out) {
@@ -4386,7 +4411,7 @@ function updateFires(dt) {
       if (w === u || w.fire) continue;
       const d = Math.hypot(w.body.position.x - u.body.position.x, w.body.position.z - u.body.position.z) - unitRadius(u) * 0.6 - unitRadius(w) * 0.6;
       const reach = u.isTank ? 7 : 4.5;
-      if (d < reach && fireRng() < 0.014 * F.I * (1 - Math.max(0, d) / reach) * (u.isTank ? 2.5 : 1)) ignite(w);
+      if (d < reach && fireRng() < 0.007 * F.I * (1 - Math.max(0, d) / reach) * (u.isTank ? 2.5 : 1)) ignite(w);
     }
     if (u.isTank && u.willBlow && !u.exploded && F.I > 0.6 && F.age > (u.fuse || 6)) explode(u, Math.max(0.15, Math.min(1, Math.max(u.boomPow || 0.3, u.sev * 0.8))));
   }
@@ -4575,7 +4600,14 @@ function wreckShell(u, fade = false) {
     // dissolve the burnt shell in over the car while black smoke rolls off it, then drop the car's own meshes
     m.material = P.mat.clone(); m.material.transparent = true; m.material.opacity = 0; m.renderOrder = 2;
     for (const o of old) if (o.isLight) o.visible = false;
-    wrap.userData.fade = { t: 0, dur: Math.max(6.5, (u.fire ? u.fire.life : 15) - 2.5), old: old.filter((o) => o.isMesh), mat: m.material };
+    // the car's own lacquer is glossy and shared between cars: give this one private copies that lose their sheen as the fade runs,
+    // so the old body never glints brighter than the matte burnt shell coming in over it
+    const cl = new Map(), mats = [];
+    for (const o of old) if (o.isMesh && o.material && !Array.isArray(o.material) && o.material.isMeshStandardMaterial && !o.material.transparent) {
+      let c = cl.get(o.material); if (!c) { c = o.material.clone(); cl.set(o.material, c); mats.push({ m: c, cc: c.clearcoat || 0, env: c.envMapIntensity, met: c.metalness, rough: c.roughness }); }
+      o.material = c;
+    }
+    wrap.userData.fade = { u, mats, charT: 0, t: 0, dur: Math.max(6.5, (u.fire ? u.fire.life : 15) - 2.5), old: old.filter((o) => o.isMesh), mat: m.material };
     fadingWrecks.push(wrap);
     for (let i = 0; i < 5; i++) { flamePoint(u, _fp); _fp.y += 0.6; puff(_fp, 'black'); }
   } else for (const o of old) o.visible = false;
@@ -4586,6 +4618,8 @@ function updateWreckFades(dt) {
   for (let i = fadingWrecks.length - 1; i >= 0; i--) {
     const w = fadingWrecks[i], f = w.userData.fade;
     f.t += dt; const k = Math.min(1, f.t / f.dur);
+    for (const q of f.mats) { q.m.clearcoat = q.cc * (1 - k); q.m.envMapIntensity = q.env * (1 - 0.7 * k); q.m.metalness = q.met * (1 - k); q.m.roughness = q.rough + (0.9 - q.rough) * k; }
+    f.charT -= dt; if (f.charT <= 0 && k < 1) { f.charT = 0.3; charUnit(f.u, 0.06); } // keep darkening the paint right up to the swap
     f.mat.opacity = k * k * (3 - 2 * k);
     if (k >= 1) { for (const o of f.old) o.visible = false; f.mat.transparent = false; f.mat.opacity = 1; fadingWrecks.splice(i, 1); }
   }
@@ -4914,9 +4948,10 @@ function updateStreaks(dt, sf) {
     const rel = d.wx === undefined ? -99 : (d.wx - mp.x) * fx + (d.wz - mp.z) * fz;
     if (rel < -10) {
       const ahead = 14 + Math.random() * 60, side = (Math.random() < 0.5 ? -1 : 1) * (1.8 + Math.random() * 7);
-      d.wx = mp.x + fx * ahead + rx * side; d.wz = mp.z + fz * ahead + rz * side; d.wy = mp.y + 0.2 + Math.random() * 4.2; d.l = len * (0.6 + Math.random() * 0.8);
+      d.wx = mp.x + fx * ahead + rx * side; d.wz = mp.z + fz * ahead + rz * side; d.h = 0.3 + Math.random() * 3.6; d.l = len * (0.6 + Math.random() * 0.8);
     }
     const k = i * 6;
+    d.wy = groundY(d.wx, d.wz) + d.h; // follows the ground, so on a descent the streaks stay beside the car rather than hanging above it
     streakPos[k] = d.wx; streakPos[k + 1] = d.wy; streakPos[k + 2] = d.wz;
     streakPos[k + 3] = d.wx - fx * d.l; streakPos[k + 4] = d.wy; streakPos[k + 5] = d.wz - fz * d.l;
   }
@@ -6032,5 +6067,5 @@ requestAnimationFrame(frame);
 { const sp = $('#splash'); sp.classList.add('ready'); $('#loadMsg').hidden = true; $('#pressMsg').hidden = false; } // everything is built: now it can be started
 
 // Hook for automated testing
-window.__hsxTest = { explode, maybeIgnite, applyLook, dropPuddle, ignite, skidSegment, puddles, get vehicles() { return vehicles; }, get burning() { return burning; }, skidStats: () => [skidN, SKID_MAX], THREE, BUILD, TYPES, RIG_GAP, groundY, buildVehicle, CACTI, terrainH, routeSteer, routeLat, get lanes() { return lanes; }, LANES, laneAt, get runTime() { return runTime; }, sfx: { sfxImpact, sfxBoom, sfxHorn, sfxGlass, sfxWhoosh, sfxFanfare, sfxCrash }, setSection, newGame, startReplay, finishReplay, get rec() { return rec; }, get replay() { return replay; }, get game() { return game; }, setup, get focus() { return focus; }, AU, burnTest: (v) => { v.fire = { I: 0, age: 0, emitT: 0, smokeT: 0, charT: 0, life: 0 }; burnOut(v); }, rollTest: (v) => { v.rolled = false; maybeRoll(v, { vel: 30, otherMass: 2000, dirIn: new THREE.Vector3(v.lane ? v.lane.dir.z : 1, 0, v.lane ? -v.lane.dir.x : 0) }, "left"); return !!v.rolling; }, panic: (v) => panic(v), world, sun, composer, gtao, bloom, grade, sky, setManual: (m) => { manual = m; }, tick, scene, camera, renderer, start: startRun, simulate: (sec, fx) => { for (let t = 0; t < sec && state === 'running'; t += STEP) { stepSim(STEP); if (fx) { updateParticles(STEP); updateBlur(STEP); updateLeaks(STEP); } } syncMeshes(); updateHud(); return window.__hsxLast || null; }, snapCam: () => updateCamera(5), setAutopilot: (f) => { autopilot = f; }, get state() { return state; }, get score() { return score; }, get maxLift() { return maxLift; }, resetLift: () => { maxLift = 0; }, setCam: (c) => { camOverride = c; }, fxPass, dofPass, fxState, lampPool, blobMesh, get lampN() { return lampN; }, get blobN() { return blobN; }, get puddleN() { return puddles.filter((m) => m && m.visible).length; }, get vehicles() { return vehicles; }, get skidCount() { return skids.filter((m) => m && m.visible).length; }, get player() { return player; }, CFG };
+window.__hsxTest = { wreckShell, charUnit, fadingWrecks, explode, maybeIgnite, applyLook, dropPuddle, ignite, skidSegment, puddles, get vehicles() { return vehicles; }, get burning() { return burning; }, skidStats: () => [skidN, SKID_MAX], THREE, BUILD, TYPES, RIG_GAP, groundY, buildVehicle, CACTI, terrainH, routeSteer, routeLat, get lanes() { return lanes; }, LANES, laneAt, get runTime() { return runTime; }, sfx: { sfxImpact, sfxBoom, sfxHorn, sfxGlass, sfxWhoosh, sfxFanfare, sfxCrash }, setSection, newGame, startReplay, finishReplay, get rec() { return rec; }, get replay() { return replay; }, get game() { return game; }, setup, get focus() { return focus; }, AU, burnTest: (v) => { v.fire = { I: 0, age: 0, emitT: 0, smokeT: 0, charT: 0, life: 0 }; burnOut(v); }, rollTest: (v) => { v.rolled = false; maybeRoll(v, { vel: 30, otherMass: 2000, dirIn: new THREE.Vector3(v.lane ? v.lane.dir.z : 1, 0, v.lane ? -v.lane.dir.x : 0) }, "left"); return !!v.rolling; }, panic: (v) => panic(v), world, sun, composer, gtao, bloom, grade, sky, setManual: (m) => { manual = m; }, tick, scene, camera, renderer, start: startRun, simulate: (sec, fx) => { for (let t = 0; t < sec && state === 'running'; t += STEP) { stepSim(STEP); if (fx) { updateParticles(STEP); updateBlur(STEP); updateLeaks(STEP); } } syncMeshes(); updateHud(); return window.__hsxLast || null; }, snapCam: () => updateCamera(5), setAutopilot: (f) => { autopilot = f; }, get state() { return state; }, get score() { return score; }, get maxLift() { return maxLift; }, resetLift: () => { maxLift = 0; }, setCam: (c) => { camOverride = c; }, fxPass, dofPass, fxState, lampPool, blobMesh, get lampN() { return lampN; }, get blobN() { return blobN; }, get puddleN() { return puddles.filter((m) => m && m.visible).length; }, get vehicles() { return vehicles; }, get skidCount() { return skids.filter((m) => m && m.visible).length; }, get player() { return player; }, CFG };
 </script>
