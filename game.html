@@ -4370,7 +4370,7 @@ function updateFires(dt) {
     const left = F.life - F.age;
     if (left <= 0) { fireGroundOff(u); burnOut(u); continue; }
     if (left < 3.5 && !u.gutted && !(WRECK[u.type] && PROPS[WRECK[u.type]])) gutVehicle(u);
-    else if (left < 3.6 && !u.wreck && !u.wreckTried) { u.wreckTried = true; wreckShell(u, true); } // the swap happens behind the last of the flames
+    else if (left < 7.5 && !u.wreck && !u.wreckTried) { u.wreckTried = true; wreckShell(u, true); } // the swap happens behind the last of the flames
     F.I = Math.min(1, F.I + dt / (u.isTank ? 2.5 : 5), left / 5); // dies down over its last 5 s
     fireGround(u, F.I);
     addDamage(u, 0.06 * F.I * dt, true);
@@ -4585,7 +4585,7 @@ const fadingWrecks = [];
 function updateWreckFades(dt) {
   for (let i = fadingWrecks.length - 1; i >= 0; i--) {
     const w = fadingWrecks[i], f = w.userData.fade;
-    f.t += dt; const k = Math.min(1, f.t / 2.2);
+    f.t += dt; const k = Math.min(1, f.t / 6.5);
     f.mat.opacity = k * k * (3 - 2 * k);
     if (k >= 1) { for (const o of f.old) o.visible = false; f.mat.transparent = false; f.mat.opacity = 1; fadingWrecks.splice(i, 1); }
   }
