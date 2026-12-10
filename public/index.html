@@ -4282,8 +4282,17 @@ function ignite(u, I0 = 0.15) {
 }
 // Bad crashes start fires: a written-off vehicle hit hard sometimes goes up; a ruptured fuel tank always does
 function maybeIgnite(u, h) {
+  // how hard the tank has been hit decides how violently it goes: speed and damage both count
+  if (u.isTank && h.vel >= 6) u.boomPow = Math.max(u.boomPow || 0, Math.min(1, (h.vel - 6) / 20 * 0.6 + Math.min(1, u.sev) * 0.5));
   if (u.fire || h.vel < 9) return;
-  if (u.isTank && u.sev > 0.45) { ignite(u, 0.3); return; }
+  if (u.isTank && u.sev > 0.45) {
+    ignite(u, 0.3);
+    // a ruptured tank burns for sure, but only some go up, more often after a harder hit, and not straight away
+    const pw = u.boomPow || 0.3;
+    u.willBlow = fireRng() < 0.12 + 0.4 * pw;
+    u.fuse = 5 + fireRng() * 4 + (1 - pw) * 3;
+    return;
+  }
   if (u.sev >= 0.75 && fireRng() < Math.min(0.3, 0.04 + (u.sev - 0.75) * 0.25 + Math.max(0, h.vel - 16) * 0.02)) ignite(u);
 }
 const _fp = new THREE.Vector3(), _fq = new THREE.Quaternion();
@@ -4391,7 +4400,7 @@ function updateFires(dt) {
       const reach = u.isTank ? 7 : 4.5;
       if (d < reach && fireRng() < 0.014 * F.I * (1 - Math.max(0, d) / reach) * (u.isTank ? 2.5 : 1)) ignite(w);
     }
-    if (u.isTank && !u.exploded && F.I > 0.6 && F.age > 2.5) explode(u);
+    if (u.isTank && u.willBlow && !u.exploded && F.I > 0.6 && F.age > (u.fuse || 6)) explode(u, Math.max(0.15, Math.min(1, Math.max(u.boomPow || 0.3, u.sev * 0.8))));
   }
   for (let i = burning.length - 1; i >= 0; i--) if (burning[i].burnt || burning[i].state === 'gone') burning.splice(i, 1);
   // burnt-out shells smoulder for a while
@@ -4582,38 +4591,39 @@ function burnOut(u) {
   feed((u.tractor || u).label + ' · burnt out', 0);
 }
 // A burning fuel tank lets go: a fireball, and everything nearby is shoved along the ground and set alight
-function explode(u) {
+function explode(u, pw = 1) {
   u.exploded = true;
+  const sc = 0.45 + 0.55 * pw, rad = 12 + 14 * pw; // weak hits give a small, short-range blast
   const c = new THREE.Vector3(u.body.position.x, u.body.position.y + 1, u.body.position.z);
-  for (let i = 0; i < 170; i++) {
-    const a = fireRng() * 6.283, el = fireRng() * 1.2, sp = 5 + fireRng() * 13;
+  for (let i = 0, n = Math.round(170 * (0.25 + 0.75 * pw)); i < n; i++) {
+    const a = fireRng() * 6.283, el = fireRng() * 1.2, sp = (5 + fireRng() * 13) * sc;
     firePool.emit({ x: c.x, y: c.y, z: c.z, vx: Math.cos(a) * Math.cos(el) * sp, vy: Math.sin(el) * sp * 0.8 + 2, vz: Math.sin(a) * Math.cos(el) * sp,
-      r: 7, gC: 2.8, b: 0.7, s0: 3 + fireRng() * 4, s1: 6 + fireRng() * 5, a: 0.9, life: 0.6 + fireRng() * 0.8, drag: 2.6, wind: 0.5, g: 0 });
+      r: 7, gC: 2.8, b: 0.7, s0: (3 + fireRng() * 4) * sc, s1: (6 + fireRng() * 5) * sc, a: 0.9, life: (0.6 + fireRng() * 0.8) * (0.7 + 0.3 * pw), drag: 2.6, wind: 0.5, g: 0 });
   }
-  for (let i = 0; i < 30; i++) puff(new THREE.Vector3(c.x + (fireRng() - 0.5) * 8, c.y + fireRng() * 4, c.z + (fireRng() - 0.5) * 8), 'black');
-  sparks(c, 90, 18);
-  explFlash = { t: 0, pos: c.clone() };
-  spillBlast(c.x, c.z, 22);
-  cam.shake = Math.max(cam.shake, 1.2);
-  blurPulse(c, 0.2);
-  rumble(1, 1, 750);
-  sfxBoom(c); noteEvent('boom', c, u); sfxScreams(c, 0.7);
+  for (let i = 0, n = Math.round(30 * sc); i < n; i++) puff(new THREE.Vector3(c.x + (fireRng() - 0.5) * 8, c.y + fireRng() * 4, c.z + (fireRng() - 0.5) * 8), 'black');
+  sparks(c, Math.round(90 * sc), 18 * sc);
+  explFlash = { t: 0, pos: c.clone(), k: 0.35 + 0.65 * pw };
+  spillBlast(c.x, c.z, rad * 0.85);
+  cam.shake = Math.max(cam.shake, 0.3 + 0.9 * pw);
+  blurPulse(c, 0.06 + 0.14 * pw);
+  rumble(pw, pw, 300 + 450 * pw);
+  sfxBoom(c, 0.5 + 0.5 * pw); noteEvent('boom', c, u); sfxScreams(c, 0.7);
   for (const w of allUnits()) {
     if (w === u) continue;
     const dx = w.body.position.x - c.x, dz = w.body.position.z - c.z, d = Math.hypot(dx, dz);
-    if (d > 26) continue;
-    const nx = dx / (d || 1), nz = dz / (d || 1), sp = Math.min(9, 150 / (d + 5));
+    if (d > rad) continue;
+    const nx = dx / (d || 1), nz = dz / (d || 1), sp = Math.min(9, 150 / (d + 5)) * sc;
     if (w.state === 'driven') makeLoose(w);
     const m = w.t.mass;
     w.body.applyImpulse(new CANNON.Vec3(nx * sp * m, Math.min(1.4, sp * 0.12) * m, nz * sp * m), new CANNON.Vec3(0, 0.3, 0));
     w.body.angularVelocity.y += (fireRng() - 0.5) * sp * 0.25;
     w.body.wakeUp();
-    if (d < 15) {
-      const k = 1 - d / 15;
+    if (d < rad * 0.58) {
+      const k = 1 - d / (rad * 0.58);
       dent(w, new THREE.Vector3(w.body.position.x - nx * w.t.W * 0.5, w.body.position.y + 0.4, w.body.position.z - nz * w.t.W * 0.5), new THREE.Vector3(nx, 0, nz), 0.25 + 0.4 * k, 2.4);
       const g = addDamage(w, 0.6 * k);
       if (g > 0) feed((w.tractor || w).label + ' · blast', g);
-      if (d < 12 && fireRng() < 0.2 + 0.6 * k) ignite(w, 0.4 * k);
+      if (d < rad * 0.46 && fireRng() < 0.2 + 0.6 * k) ignite(w, 0.4 * k);
     }
   }
   u.fire.I = 1;
@@ -4632,7 +4642,7 @@ function updateFireLights(dt) {
     l.intensity = 90 * u.fire.I * f * (u.t.mass > 4000 ? 1.8 : 1);
   }
   explFlash.t += dt;
-  flashLight.intensity = explFlash.pos ? Math.max(0, 9000 * (1 - explFlash.t / 0.7)) : 0;
+  flashLight.intensity = explFlash.pos ? Math.max(0, 9000 * (explFlash.k || 1) * (1 - explFlash.t / 0.7)) : 0;
   if (explFlash.pos) flashLight.position.copy(explFlash.pos);
 }
 function clearFires() { burning.length = 0; shells.length = 0; clipped.length = 0; for (const l of fireLights) l.intensity = 0; explFlash = { t: 9 }; flashLight.intensity = 0; }
@@ -5160,9 +5170,9 @@ function sfxGlass(pos) {
   const o = out(pan);
   for (let i = 0; i < 7; i++) { const tt = t + Math.random() * 0.22; noiseHit(tt, o, 'highpass', 5000 + Math.random() * 3000, 0.7, 0.18 * att, 0.001, 0.05 + Math.random() * 0.1); tone(tt, o, 'sine', 3000 + Math.random() * 4500, 0.05 * att, 0.001, 0.12); }
 }
-function sfxBoom(pos) {
+function sfxBoom(pos, vol = 1) {
   if (!AU.ctx || AU.silent) return;
-  const c = AU.ctx, t = c.currentTime, { att, pan } = spot(pos), o = out(pan), L = Math.max(0.35, att);
+  const c = AU.ctx, t = c.currentTime, { att, pan } = spot(pos), o = out(pan), L = Math.max(0.35, att) * vol;
   if (SAMPLES.explosion) { const src = c.createBufferSource(), g = c.createGain(); src.buffer = pick('explosion'); g.gain.value = L; src.connect(g); g.connect(o); src.start(); }
   else {
   noiseHit(t, o, 'lowpass', 1800, 0.6, 1.0 * L, 0.004, 2.6, 90);
@@ -5770,10 +5780,16 @@ function setGfx(level) {
 }
 setGfx(TOUCH_DEVICE ? 2 : 0);
 function adaptQuality(dt) {
-  if (state !== 'running' || replay.on || document.hidden) { GFX.slowT = 0; GFX.warm = 0; return; }
-  GFX.warm += dt; if (GFX.warm < 3.5) return; // ignore the first moments of a run (shader and texture warm-up)
-  GFX.slowT = fpsAvg < 40 ? GFX.slowT + dt : Math.max(0, GFX.slowT - dt * 2);
-  if (GFX.slowT > 3 && GFX.level < 3) { if (GFX.justUp) GFX.best = GFX.level + 1; GFX.justUp = false; setGfx(GFX.level + 1); GFX.slowT = 0; GFX.warm = 0; GFX.fastT = 0; return; }
+  // works in the menus too (the 3D scene is already on screen there), so a slow machine settles before the first run starts
+  if (replay.on || document.hidden || !GFX.ready) { GFX.slowT = 0; GFX.warm = 0; return; }
+  GFX.warm += dt; if (GFX.warm < 1.5) return; // ignore the moments right after a quality change
+  GFX.slowT = fpsAvg < 46 ? GFX.slowT + dt : Math.max(0, GFX.slowT - dt * 2);
+  if (GFX.slowT > (fpsAvg < 28 ? 0.8 : 1.6) && GFX.level < 3) {
+    if (GFX.justUp) GFX.best = GFX.level + 1; GFX.justUp = false;
+    setGfx(GFX.level + (fpsAvg < 24 && GFX.level < 2 ? 2 : 1)); GFX.slowT = 0; GFX.warm = 0; GFX.fastT = 0; 
+    try { localStorage.setItem('hsx-gfx', String(GFX.level)); } catch (_) {}
+    return;
+  }
   // comfortably smooth for a while: try the next quality level up again (and never revisit one that just failed)
   GFX.fastT = fpsAvg > 56 ? GFX.fastT + dt : 0;
   if (GFX.fastT > 12 && GFX.level > GFX.best) { GFX.justUp = true; setGfx(GFX.level - 1); GFX.fastT = 0; GFX.warm = 0; } else if (GFX.fastT > 30) GFX.justUp = false;
@@ -6002,14 +6018,15 @@ try {
   const gl = renderer.getContext();
   const bench = (n) => { for (let i = 0; i < 2; i++) composer.render(); gl.finish(); const t0 = performance.now(); for (let i = 0; i < n; i++) composer.render(); gl.finish(); return (performance.now() - t0) / n; };
   let lvl = TOUCH_DEVICE ? 2 : 0;
-  for (; lvl < 3; lvl++) { setGfx(lvl); const ms = bench(8); GFX.benchMs = ms; if (ms < 12.5) break; await loadStage('Checking graphics…'); }
-  setGfx(lvl); GFX.best = lvl; // the benchmark is the ceiling; the governor can still step down if play turns out heavier
-} catch (e) { console.warn('warm-up', e); state = 'ready'; try { buildRun(); } catch (_) {} }
+  try { const sv = parseInt(localStorage.getItem('hsx-gfx'), 10); if (sv >= 0 && sv <= 3) lvl = Math.max(lvl, sv); } catch (_) {} // start where this machine settled last time
+  for (; lvl < 3; lvl++) { setGfx(lvl); const ms = bench(8); GFX.benchMs = ms; if (ms < 8) break; await loadStage('Checking graphics…'); }
+  setGfx(lvl); GFX.best = lvl; GFX.ready = true; // the benchmark is the ceiling; the governor can still step down if play turns out heavier
+} catch (e) { console.warn('warm-up', e); GFX.ready = true; state = 'ready'; try { buildRun(); } catch (_) {} }
 requestAnimationFrame(frame);
 { const sp = $('#splash'); sp.classList.add('ready'); $('#loadMsg').hidden = true; $('#pressMsg').hidden = false; } // everything is built: now it can be started
 
 // Hook for automated testing
-window.__hsxTest = { applyLook, dropPuddle, ignite, skidSegment, puddles, get vehicles() { return vehicles; }, get burning() { return burning; }, skidStats: () => [skidN, SKID_MAX], THREE, BUILD, TYPES, RIG_GAP, groundY, buildVehicle, CACTI, terrainH, routeSteer, routeLat, get lanes() { return lanes; }, LANES, laneAt, get runTime() { return runTime; }, sfx: { sfxImpact, sfxBoom, sfxHorn, sfxGlass, sfxWhoosh, sfxFanfare, sfxCrash }, setSection, newGame, startReplay, finishReplay, get rec() { return rec; }, get replay() { return replay; }, get game() { return game; }, setup, get focus() { return focus; }, AU, burnTest: (v) => { v.fire = { I: 0, age: 0, emitT: 0, smokeT: 0, charT: 0, life: 0 }; burnOut(v); }, rollTest: (v) => { v.rolled = false; maybeRoll(v, { vel: 30, otherMass: 2000, dirIn: new THREE.Vector3(v.lane ? v.lane.dir.z : 1, 0, v.lane ? -v.lane.dir.x : 0) }, "left"); return !!v.rolling; }, panic: (v) => panic(v), world, sun, composer, gtao, bloom, grade, sky, setManual: (m) => { manual = m; }, tick, scene, camera, renderer, start: startRun, simulate: (sec, fx) => { for (let t = 0; t < sec && state === 'running'; t += STEP) { stepSim(STEP); if (fx) { updateParticles(STEP); updateBlur(STEP); updateLeaks(STEP); } } syncMeshes(); updateHud(); return window.__hsxLast || null; }, snapCam: () => updateCamera(5), setAutopilot: (f) => { autopilot = f; }, get state() { return state; }, get score() { return score; }, get maxLift() { return maxLift; }, resetLift: () => { maxLift = 0; }, setCam: (c) => { camOverride = c; }, fxPass, dofPass, fxState, lampPool, blobMesh, get lampN() { return lampN; }, get blobN() { return blobN; }, get puddleN() { return puddles.filter((m) => m && m.visible).length; }, get vehicles() { return vehicles; }, get skidCount() { return skids.filter((m) => m && m.visible).length; }, get player() { return player; }, CFG };
+window.__hsxTest = { explode, maybeIgnite, applyLook, dropPuddle, ignite, skidSegment, puddles, get vehicles() { return vehicles; }, get burning() { return burning; }, skidStats: () => [skidN, SKID_MAX], THREE, BUILD, TYPES, RIG_GAP, groundY, buildVehicle, CACTI, terrainH, routeSteer, routeLat, get lanes() { return lanes; }, LANES, laneAt, get runTime() { return runTime; }, sfx: { sfxImpact, sfxBoom, sfxHorn, sfxGlass, sfxWhoosh, sfxFanfare, sfxCrash }, setSection, newGame, startReplay, finishReplay, get rec() { return rec; }, get replay() { return replay; }, get game() { return game; }, setup, get focus() { return focus; }, AU, burnTest: (v) => { v.fire = { I: 0, age: 0, emitT: 0, smokeT: 0, charT: 0, life: 0 }; burnOut(v); }, rollTest: (v) => { v.rolled = false; maybeRoll(v, { vel: 30, otherMass: 2000, dirIn: new THREE.Vector3(v.lane ? v.lane.dir.z : 1, 0, v.lane ? -v.lane.dir.x : 0) }, "left"); return !!v.rolling; }, panic: (v) => panic(v), world, sun, composer, gtao, bloom, grade, sky, setManual: (m) => { manual = m; }, tick, scene, camera, renderer, start: startRun, simulate: (sec, fx) => { for (let t = 0; t < sec && state === 'running'; t += STEP) { stepSim(STEP); if (fx) { updateParticles(STEP); updateBlur(STEP); updateLeaks(STEP); } } syncMeshes(); updateHud(); return window.__hsxLast || null; }, snapCam: () => updateCamera(5), setAutopilot: (f) => { autopilot = f; }, get state() { return state; }, get score() { return score; }, get maxLift() { return maxLift; }, resetLift: () => { maxLift = 0; }, setCam: (c) => { camOverride = c; }, fxPass, dofPass, fxState, lampPool, blobMesh, get lampN() { return lampN; }, get blobN() { return blobN; }, get puddleN() { return puddles.filter((m) => m && m.visible).length; }, get vehicles() { return vehicles; }, get skidCount() { return skids.filter((m) => m && m.visible).length; }, get player() { return player; }, CFG };
 </script>
 
 </body>
