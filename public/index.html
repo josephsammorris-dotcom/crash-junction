@@ -898,7 +898,7 @@ const grade = new ShaderPass({
 });
 composer.addPass(grade);
 
-let pScale = 1;
+let pScale = 1, baseFov = 55, fovAdd = 0;
 function resize() {
   const w = window.innerWidth, h = window.innerHeight;
   renderer.setSize(w, h, false);
@@ -906,7 +906,7 @@ function resize() {
   composer.setSize(w, h);
   grade.uniforms.uRes.value.set(1 / (w * renderer.getPixelRatio()), 1 / (h * renderer.getPixelRatio()));
   camera.aspect = w / h;
-  camera.fov = w / h < 0.8 ? 70 : 55;
+  baseFov = w / h < 0.8 ? 70 : 55; camera.fov = baseFov + fovAdd;
   camera.updateProjectionMatrix();
   pScale = h * renderer.getPixelRatio() * 0.5 / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
 }
@@ -1998,8 +1998,10 @@ function placeRoadside() {
   inst(new THREE.BoxGeometry(0.025, 0.025, 5.5), new THREE.MeshStandardMaterial({ color: '#4a4540', roughness: 0.6, metalness: 0.5 }), wires, false);
   // Delineator posts at the road edge, white with a reflective top
   const del = [], DO = ROAD_HALF + 0.9;
-  for (let x = -300; x <= 300; x += 40) { if (Math.abs(x) < 24) continue; for (const sz of [-1, 1]) del.push({ x, y: groundY(x, sz * DO) + 0.55, z: sz * DO }); }
-  for (let z = ROUTE_S2Z + 10; z < -50; z += 40) for (const sx of [-1, 1]) del.push({ x: sx * DO, y: groundY(sx * DO, z) + 0.55, z });
+  // close together beside the road you drive on, so they flick past and give a sense of speed
+  for (let x = -400; x <= 400; x += 20) { if (Math.abs(x) < 24) continue; for (const sz of [-1, 1]) del.push({ x, y: groundY(x, sz * DO) + 0.55, z: sz * DO }); }
+  for (let z = ROUTE_S2Z + 10; z < -50; z += 12) for (const sx of [-1, 1]) del.push({ x: sx * DO, y: groundY(sx * DO, z) + 0.55, z });
+  for (let x = -430; x < -80; x += 12) for (const sz of [-1, 1]) del.push({ x, y: groundY(x, ROUTE_Z + sz * DO) + 0.55, z: ROUTE_Z + sz * DO });
   inst(new THREE.BoxGeometry(0.1, 1.1, 0.1), new THREE.MeshStandardMaterial({ color: '#e8e6df', roughness: 0.7 }), del);
   inst(new THREE.BoxGeometry(0.11, 0.18, 0.11), new THREE.MeshStandardMaterial({ color: '#ffb000', roughness: 0.3, emissive: '#ff9a00', emissiveIntensity: 0.25 }), del.map((d) => ({ ...d, y: d.y + 0.5 })), false);
   // Buildings
@@ -2083,7 +2085,7 @@ function placeProps() {
     list.forEach(([x, z, yaw, sc], i) => { d.position.set(x, terrainH(x, z) - 0.2 * sc, z); d.rotation.set(0, yaw, 0); d.scale.setScalar(sc); d.updateMatrix(); im.setMatrixAt(i, d.matrix); });
     im.castShadow = true; im.receiveShadow = true; scene.add(im);
   };
-  far('hoodoo', 7, 160, 620, 0.7, 1.4, 70); far('dead_tree', 22, 40, 480, 0.8, 1.3, 25);
+  far('dead_tree', 22, 40, 480, 0.8, 1.3, 25);
 }
 async function loadModels() {
   for (const name of ['estate', 'fastback', 'coupe', 'bus', 'boxtruck', 'hauler_tractor', 'hauler_trailer', 'pickup', 'tanker_tractor', 'tanker_trailer', 'player']) {
@@ -4869,6 +4871,32 @@ function actionFrame() {
   return spread;
 }
 let camOverride = null; // tests only
+// Wind streaks: thin white lines hanging in the air beside the road, flicking past the camera at speed
+const STREAKS = 80, streakGeo = new THREE.BufferGeometry(), streakPos = new Float32Array(STREAKS * 6), streakData = [];
+streakGeo.setAttribute('position', new THREE.BufferAttribute(streakPos, 3));
+const streakMat = new THREE.LineBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0, depthWrite: false, fog: false });
+const streakLines = new THREE.LineSegments(streakGeo, streakMat); streakLines.frustumCulled = false; streakLines.renderOrder = 6; streakLines.visible = false; scene.add(streakLines);
+for (let i = 0; i < STREAKS; i++) streakData.push({ wx: undefined, wy: 0, wz: 0, l: 0 });
+function updateStreaks(dt, sf) {
+  const on = sf > 0.35;
+  streakLines.visible = on;
+  if (!on) return;
+  streakMat.opacity = Math.min(0.32, (sf - 0.35) * 0.55 + (player.boosting ? 0.1 : 0));
+  const dy = player.drawYaw ?? player.yaw, fx = Math.sin(dy), fz = Math.cos(dy), rx = fz, rz = -fx, mp = player.mesh.position, len = 1.2 + Math.abs(player.speed) * 0.09;
+  for (let i = 0; i < STREAKS; i++) {
+    const d = streakData[i];
+    // each streak hangs fixed in the air: once it falls behind the car it is re-seeded ahead
+    const rel = d.wx === undefined ? -99 : (d.wx - mp.x) * fx + (d.wz - mp.z) * fz;
+    if (rel < -10) {
+      const ahead = 14 + Math.random() * 60, side = (Math.random() < 0.5 ? -1 : 1) * (1.8 + Math.random() * 7);
+      d.wx = mp.x + fx * ahead + rx * side; d.wz = mp.z + fz * ahead + rz * side; d.wy = mp.y + 0.2 + Math.random() * 4.2; d.l = len * (0.6 + Math.random() * 0.8);
+    }
+    const k = i * 6;
+    streakPos[k] = d.wx; streakPos[k + 1] = d.wy; streakPos[k + 2] = d.wz;
+    streakPos[k + 3] = d.wx - fx * d.l; streakPos[k + 4] = d.wy; streakPos[k + 5] = d.wz - fz * d.l;
+  }
+  streakGeo.attributes.position.needsUpdate = true;
+}
 function updateCamera(dtReal) {
   if (replay.on && state === 'running') { replayCamera(dtReal); return; }
   if (camOverride) { camera.position.set(...camOverride.pos); camera.lookAt(...camOverride.look); sun.target.position.set(...camOverride.look); sun.position.copy(sun.target.position).add(SUN_OFFSET); return; }
@@ -4914,6 +4942,13 @@ function updateCamera(dtReal) {
   cam.look.lerp(_tgtLook, Math.min(1, kLook));
   if (cam.pos.y < groundY(cam.pos.x, cam.pos.z) + 1.2) cam.pos.y = groundY(cam.pos.x, cam.pos.z) + 1.2;
   camera.position.copy(cam.pos);
+  // speed sensation: the lens widens with speed (and more under boost), the camera trembles, and wind streaks rush past
+  const driving = state === 'running' && !player.crashed && !replay.on;
+  const sf = driving ? THREE.MathUtils.clamp(Math.abs(player.speed) / 40, 0, 1) : 0;
+  fovAdd += ((driving ? 11 * sf * sf + (player.boosting ? 9 : 0) : 0) - fovAdd) * (1 - Math.exp(-dtReal * 3));
+  if (Math.abs(camera.fov - (baseFov + fovAdd)) > 0.02) { camera.fov = baseFov + fovAdd; camera.updateProjectionMatrix(); }
+  if (driving && sf > 0.3) { const a = 0.014 * sf * sf + (player.boosting ? 0.02 : 0); camera.position.x += (Math.sin(realClock * 41) + Math.sin(realClock * 67)) * a; camera.position.y += (Math.sin(realClock * 53) + Math.sin(realClock * 29)) * a; }
+  updateStreaks(dtReal, sf);
   cam.shake *= Math.exp(-dtReal * 5);
   if (cam.shake > 0.01) camera.position.add(new THREE.Vector3((Math.random() - 0.5) * cam.shake, (Math.random() - 0.5) * cam.shake, (Math.random() - 0.5) * cam.shake));
   camera.lookAt(cam.look);
@@ -5942,9 +5977,17 @@ try {
   // 2. run the physics and traffic for a couple of seconds so the JavaScript is already optimised when the first run starts
   state = 'running';
   for (let i = 0; i < 6; i++) { for (let k = 0; k < 20; k++) stepSim(STEP); await loadStage('Warming up…'); }
+  // 3. a pretend pile-up: set a car alight, burn it out and scatter its debris, so fire, smoke, scorch, wreck and debris all compile and upload now
+  const dv = vehicles.find((v) => v.state === 'driven' && !v.tractor && v.type === 'car');
+  if (dv) {
+    makeLoose(dv); ignite(dv, 0.9);
+    for (let i = 0; i < 24; i++) { tick(1 / 30); if (i % 6 === 0) await loadStage('Warming up…'); }
+    burnOut(dv); scatterDebris(dv.body.position, dv, 20, 4);
+    for (let i = 0; i < 6; i++) tick(1 / 30);
+  }
   state = 'ready';
   buildRun();
-} catch (e) { console.warn('warm-up', e); state = 'ready'; }
+} catch (e) { console.warn('warm-up', e); state = 'ready'; try { buildRun(); } catch (_) {} }
 requestAnimationFrame(frame);
 { const sp = $('#splash'); sp.classList.add('ready'); $('#loadMsg').hidden = true; $('#pressMsg').hidden = false; } // everything is built: now it can be started
 
