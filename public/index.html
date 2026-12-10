@@ -4342,7 +4342,7 @@ const shimmer = new ShaderPass({
         vec2 d = vUv - uSrc[i].xy; d.x *= uAspect; float r = uSrc[i].z;
         float m = smoothstep(1.0, 0.0, length(vec2(d.x / (r * 0.95), (d.y / r - 1.0) * 0.5))) * uSrc[i].w;   // a column of hot air rising from the fire
         float n = vnoise(vec2(vUv.x * uAspect * 40.0, vUv.y * 26.0 - uTime * 2.4)) - 0.5, n2 = vnoise(vec2(vUv.x * uAspect * 75.0 + 9.0, vUv.y * 48.0 - uTime * 3.3)) - 0.5;
-        off += vec2(n, n2 * 0.6) * 0.016 * m;
+        off += vec2(n, n2 * 0.6) * 0.0085 * m;
       }
       gl_FragColor = texture2D(tDiffuse, vUv + off);
     }`,
@@ -4561,7 +4561,16 @@ function wreckShell(u) {
   if (!P || u.tractor || u.isTrailer || (u.t.trailer === undefined && (u.type === 'lorry' || u.type === 'tanker'))) return false;
   const t = u.t, wrap = new THREE.Group(), m = new THREE.Mesh(P.geo, P.mat);
   m.scale.set(t.L / P.size[0], t.H / P.size[1], t.W / P.size[2]); m.castShadow = true; m.receiveShadow = true;
-  wrap.rotation.y = WRECK_YAW[key]; wrap.add(m); wrap.position.y = -0.1;
+  wrap.rotation.y = WRECK_YAW[key]; wrap.add(m);
+  // stand the shell on the same ground line as the car it replaces: lowest point of the car's visible meshes, measured in the car's own frame
+  u.inner.updateWorldMatrix(true, true);
+  const inv = new THREE.Matrix4().copy(u.inner.matrixWorld).invert(), mm = new THREE.Matrix4(), cv = new THREE.Vector3(); let low = Infinity;
+  u.inner.traverse((o) => {
+    if (!o.isMesh || !o.geometry) return; for (let p = o; p && p !== u.inner; p = p.parent) if (!p.visible) return;
+    if (!o.geometry.boundingBox) o.geometry.computeBoundingBox(); const bb = o.geometry.boundingBox; mm.multiplyMatrices(inv, o.matrixWorld);
+    for (const x of [bb.min.x, bb.max.x]) for (const y of [bb.min.y, bb.max.y]) for (const z of [bb.min.z, bb.max.z]) { cv.set(x, y, z).applyMatrix4(mm); if (cv.y < low) low = cv.y; }
+  });
+  wrap.position.y = isFinite(low) ? low - 0.03 : -0.1;
   u.inner.traverse((o) => { if (o.isMesh || o.isLight) o.visible = false; });
   u.inner.add(wrap); u.gutted = true; u.clips = []; u.wreck = wrap;
   return true;
@@ -5987,6 +5996,14 @@ try {
   }
   state = 'ready';
   buildRun();
+  // 4. pick the starting quality by timing real frames of the busy scene now, so the first run starts at a level the machine can hold
+  //    (otherwise the first run is spent stuttering while the adaptive governor works its way down, and runs 2 and 3 are smooth)
+  await loadStage('Checking graphics…');
+  const gl = renderer.getContext();
+  const bench = (n) => { for (let i = 0; i < 2; i++) composer.render(); gl.finish(); const t0 = performance.now(); for (let i = 0; i < n; i++) composer.render(); gl.finish(); return (performance.now() - t0) / n; };
+  let lvl = TOUCH_DEVICE ? 2 : 0;
+  for (; lvl < 3; lvl++) { setGfx(lvl); const ms = bench(8); GFX.benchMs = ms; if (ms < 12.5) break; await loadStage('Checking graphics…'); }
+  setGfx(lvl); GFX.best = lvl; // the benchmark is the ceiling; the governor can still step down if play turns out heavier
 } catch (e) { console.warn('warm-up', e); state = 'ready'; try { buildRun(); } catch (_) {} }
 requestAnimationFrame(frame);
 { const sp = $('#splash'); sp.classList.add('ready'); $('#loadMsg').hidden = true; $('#pressMsg').hidden = false; } // everything is built: now it can be started
