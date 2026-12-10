@@ -157,6 +157,10 @@ body.touchmode .tune, body[data-ui="ready"] .tune, body[data-ui="results"] .tune
 .splash .logo-type em { display: inline; }
 .splash .logo-type { font-size: clamp(64px, 12vw, 170px); }
 .splash .hazard { width: min(420px, 70vw); }
+.loading { margin: 6px 0 0; display: flex; align-items: center; gap: 12px; font: 800 clamp(16px, 2vw, 22px)/1 var(--font-display); letter-spacing: .14em; text-transform: uppercase; color: var(--ink-dim); }
+.spin { width: 18px; height: 18px; border-radius: 50%; border: 3px solid rgba(255,255,255,.18); border-top-color: var(--yellow); animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.splash:not(.ready) { cursor: progress; }
 .press { margin: 6px 0 0; font: 800 clamp(18px, 2.4vw, 26px)/1 var(--font-display); letter-spacing: .14em; text-transform: uppercase; color: var(--yellow); animation: pulse 1.4s ease-in-out infinite; }
 @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
 .tk-only, .pad-only { display: none; }
@@ -384,7 +388,8 @@ body.padmode .kb-only, body.padmode .tk-only { display: none; } body.padmode .pa
     <div class="eyebrow">Mesa Ridge · Junction 1</div>
     <div class="logo-type">Crash <em>Junction</em></div>
     <div class="hazard" aria-hidden="true"></div>
-    <p class="press"><span class="kb-only">Press any key</span><span class="tk-only">Tap</span><span class="pad-only">Press any button</span> to start</p>
+    <p class="loading" id="loadMsg" role="status"><span class="spin" aria-hidden="true"></span><span id="loadTxt">Loading…</span></p>
+    <p class="press" id="pressMsg" hidden><span class="kb-only">Press any key</span><span class="tk-only">Tap</span><span class="pad-only">Press any button</span> to start</p>
   </div>
 </div>
 
@@ -469,6 +474,7 @@ body.padmode .kb-only, body.padmode .tk-only { display: none; } body.padmode .pa
 </div>
 
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/","cannon-es":"https://cdn.jsdelivr.net/npm/cannon-es@0.20.0/dist/cannon-es.js"}}</script>
+<script>setTimeout(() => { const t = document.getElementById('loadTxt'); if (t && !document.getElementById('pressMsg').offsetParent) t.textContent = 'Still loading… check your connection'; }, 25000);</script>
 <script type="module">
 const $ = (s) => document.querySelector(s);
 let THREE, CANNON, Sky, EffectComposer, RenderPass, GTAOPass, UnrealBloomPass, OutputPass, ShaderPass, BGU, RoundedBoxGeometry, GLTFLoader;
@@ -5695,7 +5701,7 @@ function toTitle() {
   setTimeout(() => $('#titleStart').focus({ preventScroll: true }), 30);
 }
 function dismissSplash() {
-  const sp = $('#splash'); if (sp.hidden) return;
+  const sp = $('#splash'); if (sp.hidden || !sp.classList.contains('ready')) return; // can't start until everything has loaded
   sp.hidden = true;
   audioInit();
   sfxUi(true);
@@ -5743,8 +5749,12 @@ $('#tuneSlow').addEventListener('change', (e) => { CFG.blur = e.target.checked; 
 $('#tuneDebug').addEventListener('change', (e) => { $('#debug').hidden = !e.target.checked; });
 
 // Idle scene behind the start card: traffic flowing through the junction
+const loadStage = (m) => { const t = $('#loadTxt'); if (t) t.textContent = m; return new Promise((r) => setTimeout(r, 0)); };
+await loadStage('Loading vehicles…');
 await loadModels();
+await loadStage('Loading scenery…');
 await loadProps();
+await loadStage('Building the junction…');
 placeProps();
 buildRun();
 let idleOn = false;
@@ -5756,6 +5766,7 @@ function idle() {
 idle();
 audioInit(); // starts suspended until the player's first touch or key (browser rule); the music decodes meanwhile
 requestAnimationFrame(frame);
+{ const sp = $('#splash'); sp.classList.add('ready'); $('#loadMsg').hidden = true; $('#pressMsg').hidden = false; } // everything is built: now it can be started
 
 // Hook for automated testing
 window.__hsxTest = { dropPuddle, ignite, skidSegment, puddles, get vehicles() { return vehicles; }, get burning() { return burning; }, skidStats: () => [skidN, SKID_MAX], THREE, BUILD, TYPES, RIG_GAP, groundY, buildVehicle, CACTI, terrainH, routeSteer, routeLat, get lanes() { return lanes; }, LANES, laneAt, get runTime() { return runTime; }, sfx: { sfxImpact, sfxBoom, sfxHorn, sfxGlass, sfxWhoosh, sfxFanfare, sfxCrash }, setSection, newGame, startReplay, finishReplay, get rec() { return rec; }, get replay() { return replay; }, get game() { return game; }, setup, get focus() { return focus; }, AU, burnTest: (v) => { v.fire = { I: 0, age: 0, emitT: 0, smokeT: 0, charT: 0, life: 0 }; burnOut(v); }, rollTest: (v) => { v.rolled = false; maybeRoll(v, { vel: 30, otherMass: 2000, dirIn: new THREE.Vector3(v.lane ? v.lane.dir.z : 1, 0, v.lane ? -v.lane.dir.x : 0) }, "left"); return !!v.rolling; }, panic: (v) => panic(v), world, sun, composer, gtao, bloom, grade, sky, setManual: (m) => { manual = m; }, tick, scene, camera, renderer, start: startRun, simulate: (sec, fx) => { for (let t = 0; t < sec && state === 'running'; t += STEP) { stepSim(STEP); if (fx) { updateParticles(STEP); updateBlur(STEP); updateLeaks(STEP); } } syncMeshes(); updateHud(); return window.__hsxLast || null; }, snapCam: () => updateCamera(5), setAutopilot: (f) => { autopilot = f; }, get state() { return state; }, get score() { return score; }, get maxLift() { return maxLift; }, resetLift: () => { maxLift = 0; }, setCam: (c) => { camOverride = c; }, fxPass, dofPass, fxState, lampPool, blobMesh, get lampN() { return lampN; }, get blobN() { return blobN; }, get puddleN() { return puddles.filter((m) => m && m.visible).length; }, get vehicles() { return vehicles; }, get skidCount() { return skids.filter((m) => m && m.visible).length; }, get player() { return player; }, CFG };
