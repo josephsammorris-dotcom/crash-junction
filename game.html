@@ -502,7 +502,7 @@ const CFG = {
   steerRate: 1.15,
   damageScale: 1, trafficScale: 1, grip: 1, punch: 3, notice: 1.2, blur: true, dof: true, rumble: true, warm: 40,
 };
-const MEDALS = { bronze: 2000000, silver: 4000000, gold: 6000000 }; // retuned for per-style car sizes (driver tests: best $6.3M, typical $3.5-4.9M)
+const MEDALS = { bronze: 1500000, silver: 3000000, gold: 5000000 }; // retuned Dec 2026 on wider roads: 30 autopilot runs gave median $0.56M, p75 $1.2M, p90 $3.0M, best $10M (humans aim better)
 const fmt = (n) => '$' + Math.round(n).toLocaleString('en-US');
 const fmtShort = (n) => n >= 1e6 ? '$' + (n / 1e6).toFixed(n >= 1e7 ? 0 : 1) + 'M' : '$' + Math.round(n / 1000) + 'K';
 $('#tBronze').textContent = fmtShort(MEDALS.bronze);
