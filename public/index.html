@@ -4373,6 +4373,7 @@ function updateShimmer() {
   shimmer.enabled = n > 0; shimmer.uniforms.uN.value = n; shimmer.uniforms.uTime.value = realClock % 1000; shimmer.uniforms.uAspect.value = camera.aspect;
 }
 function updateFires(dt) {
+  if (fadingWrecks.length) updateWreckFades(dt);
   if (!burning.length) return;
   spreadT -= dt; const doSpread = spreadT <= 0; if (doSpread) spreadT = 0.25;
   const units = doSpread ? allUnits() : null;
@@ -4382,7 +4383,8 @@ function updateFires(dt) {
     F.age += dt;
     const left = F.life - F.age;
     if (left <= 0) { fireGroundOff(u); burnOut(u); continue; }
-    if (left < 3.5 && !u.gutted && !(WRECK[u.type] && PROPS[WRECK[u.type]])) gutVehicle(u); // the swap happens behind the last of the flames
+    if (left < 3.5 && !u.gutted && !(WRECK[u.type] && PROPS[WRECK[u.type]])) gutVehicle(u);
+    else if (left < 3.6 && !u.wreck && !u.wreckTried) { u.wreckTried = true; wreckShell(u, true); } // the swap happens behind the last of the flames
     F.I = Math.min(1, F.I + dt / (u.isTank ? 2.5 : 5), left / 5); // dies down over its last 5 s
     fireGround(u, F.I);
     addDamage(u, 0.06 * F.I * dt, true);
@@ -4565,7 +4567,7 @@ function updateShellClips() {
 // Meshy wrecks: charred shells that replace the procedural gutting once the fire has gone out
 const WRECK = { car: 'burnt_car', pickup: 'burnt_pickup', bus: 'burnt_bus', van: 'burnt_boxtruck', lorry: 'burnt_truck', tanker: 'burnt_truck' };
 const WRECK_YAW = { burnt_car: Math.PI / 2, burnt_pickup: Math.PI / 2, burnt_bus: Math.PI / 2, burnt_truck: Math.PI / 2, burnt_boxtruck: Math.PI / 2 };
-function wreckShell(u) {
+function wreckShell(u, fade = false) {
   const key = WRECK[u.type || (u.t && u.t.type)] || (u.t && u.t.variant !== undefined ? 'burnt_car' : null), P = key && PROPS[key];
   if (!P || u.tractor || u.isTrailer || (u.t.trailer === undefined && (u.type === 'lorry' || u.type === 'tanker'))) return false;
   const t = u.t, wrap = new THREE.Group(), m = new THREE.Mesh(P.geo, P.mat);
@@ -4580,12 +4582,30 @@ function wreckShell(u) {
     for (const x of [bb.min.x, bb.max.x]) for (const y of [bb.min.y, bb.max.y]) for (const z of [bb.min.z, bb.max.z]) { cv.set(x, y, z).applyMatrix4(mm); if (cv.y < low) low = cv.y; }
   });
   wrap.position.y = isFinite(low) ? low - 0.03 : -0.1;
-  u.inner.traverse((o) => { if (o.isMesh || o.isLight) o.visible = false; });
+  const old = [];
+  u.inner.traverse((o) => { if ((o.isMesh || o.isLight) && o.visible) old.push(o); });
   u.inner.add(wrap); u.gutted = true; u.clips = []; u.wreck = wrap;
+  if (fade) {
+    // dissolve the burnt shell in over the car while black smoke rolls off it, then drop the car's own meshes
+    m.material = P.mat.clone(); m.material.transparent = true; m.material.opacity = 0; m.renderOrder = 2;
+    for (const o of old) if (o.isLight) o.visible = false;
+    wrap.userData.fade = { t: 0, old: old.filter((o) => o.isMesh), mat: m.material };
+    fadingWrecks.push(wrap);
+    for (let i = 0; i < 5; i++) { flamePoint(u, _fp); _fp.y += 0.6; puff(_fp, 'black'); }
+  } else for (const o of old) o.visible = false;
   return true;
 }
+const fadingWrecks = [];
+function updateWreckFades(dt) {
+  for (let i = fadingWrecks.length - 1; i >= 0; i--) {
+    const w = fadingWrecks[i], f = w.userData.fade;
+    f.t += dt; const k = Math.min(1, f.t / 2.2);
+    f.mat.opacity = k * k * (3 - 2 * k);
+    if (k >= 1) { for (const o of f.old) o.visible = false; f.mat.transparent = false; f.mat.opacity = 1; fadingWrecks.splice(i, 1); }
+  }
+}
 function burnOut(u) {
-  if (!wreckShell(u)) gutVehicle(u);
+  if (!u.wreck && !wreckShell(u)) gutVehicle(u);
   u.burnt = true; u.fire.I = 0;
   u.smoulder = 14; shells.push(u);
   feed((u.tractor || u).label + ' · burnt out', 0);
@@ -4645,7 +4665,7 @@ function updateFireLights(dt) {
   flashLight.intensity = explFlash.pos ? Math.max(0, 9000 * (explFlash.k || 1) * (1 - explFlash.t / 0.7)) : 0;
   if (explFlash.pos) flashLight.position.copy(explFlash.pos);
 }
-function clearFires() { burning.length = 0; shells.length = 0; clipped.length = 0; for (const l of fireLights) l.intensity = 0; explFlash = { t: 9 }; flashLight.intensity = 0; }
+function clearFires() { fadingWrecks.length = 0; burning.length = 0; shells.length = 0; clipped.length = 0; for (const l of fireLights) l.intensity = 0; explFlash = { t: 9 }; flashLight.intensity = 0; }
 
 /* ------------------------------------------------------------------ scoring */
 // Damage is scored on the whole vehicle (a semi's tractor and trailer share one bill), and counts as wrecked past a quarter
