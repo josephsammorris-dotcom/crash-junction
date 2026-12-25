@@ -385,14 +385,14 @@ const lampPosts = [];
 }
 
 /* ------------------------------------------------------------------ traffic signals: black mast arms, deep-hooded lamps, their colour spilling onto the wet road */
-const signalHeads = [], signalLights = [];
+const signalHeads = [], masts = [];
 const blackPlate = new THREE.MeshStandardMaterial({ color: '#0d0e10', roughness: 0.45, metalness: 0.3, side: THREE.DoubleSide });
 const LENS = { R: new THREE.Color('#ff1a08'), A: new THREE.Color('#ff9a08'), G: new THREE.Color('#10ff8c') };
 function signalHead(x, y, z, yaw, group) {
   const g = new THREE.Group(); g.position.set(x, y, z); g.rotation.y = yaw; scene.add(g);
   g.add(new THREE.Mesh(new RoundedBoxGeometry(0.78, 1.55, 0.05, 2, 0.05), blackPlate)); const body = new THREE.Mesh(new RoundedBoxGeometry(0.42, 1.24, 0.28, 3, 0.06), blackPlate); body.position.z = 0.12; g.add(body); const bulbs = {};
   [['R', 0.4], ['A', 0], ['G', -0.4]].forEach(([k, yy]) => { const mat = new THREE.MeshStandardMaterial({ color: '#0a0a0a', emissive: LENS[k], emissiveIntensity: 0.05, roughness: 0.15 }); const lens = new THREE.Mesh(new THREE.CircleGeometry(0.15, 24), mat); lens.position.set(0, yy, 0.265); g.add(lens); const v = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.26, 18, 1, true, -Math.PI / 2, Math.PI), blackPlate); v.rotation.x = Math.PI / 2; v.position.set(0, yy + 0.01, 0.37); g.add(v); bulbs[k] = mat; });
-  g.traverse((o) => { if (o.isMesh) { o.castShadow = true; inProbe(o); } }); signalHeads.push({ group, bulbs, l: addStaticLight({ x: x + Math.sin(yaw) * 0.9, y, z: z + Math.cos(yaw) * 0.9, rad: 17, size: 0.6, dx: Math.sin(yaw) * 0.9, dy: -0.42, dz: Math.cos(yaw) * 0.9, co: 0.0, ci: 0.8, vol: 0.35, pri: 0.2 }) });
+  g.traverse((o) => { if (o.isMesh) { o.castShadow = true; inProbe(o); } }); signalHeads.push({ g, group, bulbs, l: addStaticLight({ x: x + Math.sin(yaw) * 0.9, y, z: z + Math.cos(yaw) * 0.9, rad: 17, size: 0.6, dx: Math.sin(yaw) * 0.9, dy: -0.42, dz: Math.cos(yaw) * 0.9, co: 0.0, ci: 0.8, vol: 0.35, pri: 0.2 }) });
 }
 function setSignals(t) {
   for (const h of signalHeads) { const st = lightState(h.group, t); if (st === h.st) continue; h.st = st; for (const k of ['R', 'A', 'G']) h.bulbs[k].emissiveIntensity = k === st ? 26 : 0.05; const c = LENS[st]; h.l.r = c.r * 34; h.l.g = c.g * 34; h.l.b = c.b * 34; }
@@ -402,7 +402,7 @@ function setSignals(t) {
   for (const [px, pz, dx, dz, yaw, grp] of [[C9, C9, 0, -1, -Math.PI / 2, 'EW'], [-C9, -C9, 0, 1, Math.PI / 2, 'EW'], [C9, -C9, -1, 0, 0, 'NS'], [-C9, C9, 1, 0, Math.PI, 'NS']]) {
     const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.2, 7.4, 16), metalGrey); pole.position.set(px, 3.7, pz); const base = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.4, 0.5, 12), metalGrey); base.position.set(px, 0.3, pz); const len = ROAD_HALF + 4.6, arm = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.11, len, 12), metalGrey); if (dz) arm.rotation.x = Math.PI / 2; else arm.rotation.z = Math.PI / 2; arm.position.set(px + dx * len / 2, 7.05, pz + dz * len / 2); for (const o of [pole, base, arm]) { o.castShadow = true; inProbe(o); scene.add(o); }
     signalHead(px + dx * (C9 - LANE), 6.3, pz + dz * (C9 - LANE), yaw, grp); signalHead(px + dx * 0.5, 3.6, pz + dz * 0.5, yaw, grp);
-    addStatic(new CANNON.Cylinder(0.22, 0.22, 7.2, 10), new THREE.Vector3(px, 3.6, pz), null, M_WALL, false);
+    masts.push({ x: px, z: pz, dx, dz, len, o: [pole, base, arm, signalHeads.at(-1).g, signalHeads.at(-2).g] }); addStatic(new CANNON.Cylinder(0.22, 0.22, 7.2, 10), new THREE.Vector3(px, 3.6, pz), null, M_WALL, false);
   }
 }
 
@@ -418,6 +418,8 @@ const VENTS = [[-3.4, -26], [3.6, 31], [44, 1.2], [-52, -2], [-3, -140], [4.5, -
 function updateCity(dt) {
   // screens throw the colour of whatever they're showing into the street
   for (const s of screens) { const T = WET.uWT.value / 7 + s.phase, i = Math.floor(T), f = Math.min(1, (T - i) / 0.07), a = AD_COL[((i - 1) % 6 + 6) % 6], b = AD_COL[(i % 6 + 6) % 6]; for (const l of s.l) { l.r = (a.r + (b.r - a.r) * f) * s.k; l.g = (a.g + (b.g - a.g) * f) * s.k; l.b = (a.b + (b.b - a.b) * f) * s.k; } }
+  // a mast right in front of the crash camera steps out of shot
+  for (const m of masts) { const cx = camera.position.x - m.x, cz = camera.position.z - m.z, t = THREE.MathUtils.clamp(cx * m.dx + cz * m.dz, 0, m.len), near = state !== 'ready' && player.crashed && Math.hypot(cx - m.dx * t, cz - m.dz * t) < 17; for (const o of m.o) o.visible = !near; }
   if (train.wait > 0) { train.wait -= dt; if (train.wait <= 0) { train.g.visible = true; train.dir = -train.dir; train.x = train.dir > 0 ? -420 : 420; train.g.rotation.y = train.dir > 0 ? 0 : Math.PI; } }
   else { train.x += train.dir * 19 * dt; train.g.position.x = train.x; if (Math.abs(train.x) > 505) { train.g.visible = false; train.wait = 14 + Math.random() * 14; } }
   if (train.g.visible) for (let c = 0; c < 5; c++) dynLight(train.x - train.dir * c * 17.6, RAIL_Y + 0.6, RAIL_Z, 60, 52, 40, 17, 2, 0.25, 0);
