@@ -42,7 +42,7 @@ const SHADOW_GLSL = `
   float sm_far(vec3 wp){ vec3 c = (uSMM1 * vec4(wp, 1.0)).xyz; if (min(c.x, c.y) < 0.002 || max(c.x, c.y) > 0.998 || c.z > 1.0) return 1.0; return textureLod(uSM1, vec3(c.xy, c.z), 0.0); }
   float sm_sun(vec3 wp, vec3 wn){ vec3 c = (uSMM0 * vec4(wp + wn * 0.12, 1.0)).xyz; float s = 0.0;
     if (min(c.x, c.y) > 0.004 && max(c.x, c.y) < 0.996) { for (int i = 0; i < 9; i++) { vec2 o = vec2(float(i % 3) - 1.0, float(i / 3) - 1.0) * 1.15 / 4096.0; s += textureLod(uSM0, vec3(c.xy + o, c.z), 0.0); } return s / 9.0; }
-    c = (uSMM1 * vec4(wp + wn * 0.55, 1.0)).xyz; if (min(c.x, c.y) < 0.002 || max(c.x, c.y) > 0.998) return 1.0; for (int i = 0; i < 9; i++) { vec2 o = vec2(float(i % 3) - 1.0, float(i / 3) - 1.0) * 0.8 / 4096.0; s += textureLod(uSM1, vec3(c.xy + o, c.z), 0.0); } return s / 9.0; }`;
+    c = (uSMM1 * vec4(wp + wn * 0.55, 1.0)).xyz; if (min(c.x, c.y) < 0.002 || max(c.x, c.y) > 0.998 || c.z > 0.999) return 1.0; for (int i = 0; i < 9; i++) { vec2 o = vec2(float(i % 3) - 1.0, float(i / 3) - 1.0) * 0.8 / 4096.0; s += textureLod(uSM1, vec3(c.xy + o, c.z), 0.0); } return s / 9.0; }`;
 function bakeSun() {
   if (!SM.maps) SM.maps = [smRT(4096), smRT(4096)]; SHU.uSM0.value = SHU.uSM1.value = SM.none.depthTexture; const c = SM.cam, old = renderer.getRenderTarget(), su = renderer.shadowMap.needsUpdate, ro = WET.uReflOn.value; renderer.shadowMap.needsUpdate = false; WET.uReflOn.value = 0; c.layers.set(LAY.STATIC);
   [[0, 6, 4, 92, 420], [-40, 10, -110, 400, 1300]].forEach(([x, y, z, half, far], i) => { c.left = -half; c.right = half; c.top = half; c.bottom = -half; c.near = 1; c.far = far; c.position.set(x, y, z).addScaledVector(SUN_DIR, far * 0.55); c.up.set(0, 1, 0); c.lookAt(x, y, z); c.updateProjectionMatrix(); c.updateMatrixWorld(true); renderer.setRenderTarget(SM.maps[i]); renderer.clear(); renderer.render(scene, c); SHU['uSMM' + i].value.set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5 - (i ? 0.0009 : 0.0004), 0, 0, 0, 1).multiply(c.projectionMatrix).multiply(c.matrixWorldInverse); });
@@ -77,15 +77,33 @@ ed(r, "uVig: { value: 0.34 }", "uVig: { value: 0.26 }"); ed(r, "uGrain: { value:
 edcut(r, "/* ------------------------------------------------------------------ three nights, one per run */", "let lookIdx = -1;", """/* ------------------------------------------------------------------ three times of day, one per run */
 // el, az: the sun's height and bearing in degrees (270 = due west, out to sea)
 const LOOKS = [
-  { name: 'Golden hour', el: 18, az: 234, sunC: [1.0, 0.72, 0.42], sunI: 13.5, lo: [0.80, 0.67, 0.53], hi: [0.10, 0.27, 0.58], glow: [1.25, 0.68, 0.28], cloud: 0.42, fog: 0.00075, dens: 0.0011, hemi: '#a9c0e8', gnd: '#8a7358', hemiI: 0.35, exp: 0.9, tint: [1.045, 1.0, 0.95], shad: [0.95, 0.99, 1.07], sat: 1.12, night: 0.12, rain: 0, lens: 0 },
-  { name: 'High noon', el: 47, az: 216, sunC: [1.0, 0.93, 0.82], sunI: 14.5, lo: [0.62, 0.78, 0.92], hi: [0.085, 0.24, 0.62], glow: [0.55, 0.5, 0.42], cloud: 0.5, fog: 0.00075, dens: 0.0005, hemi: '#b4d0ff', gnd: '#9a8a70', hemiI: 0.4, exp: 0.74, tint: [1.01, 1.0, 0.99], shad: [0.94, 1.0, 1.06], sat: 1.14, night: 0, rain: 0, lens: 0 },
-  { name: 'Last light', el: 6, az: 238, sunC: [1.0, 0.44, 0.17], sunI: 8.5, lo: [0.72, 0.36, 0.25], hi: [0.075, 0.095, 0.25], glow: [1.5, 0.48, 0.13], cloud: 0.62, fog: 0.0013, dens: 0.0016, hemi: '#8f8fc8', gnd: '#6a4c48', hemiI: 0.4, exp: 1.18, tint: [1.05, 0.985, 0.97], shad: [0.93, 0.95, 1.13], sat: 1.14, night: 1, rain: 0, lens: 0 },
+  { name: 'Golden hour', el: 18, az: 234, sunC: [1.0, 0.72, 0.42], sunI: 13.5, lo: [0.80, 0.67, 0.53], hi: [0.10, 0.27, 0.58], glow: [1.25, 0.68, 0.28], cloud: 0.42, fog: 0.0005, dens: 0.0006, hemi: '#a9c0e8', gnd: '#8a7358', hemiI: 0.35, exp: 0.9, tint: [1.045, 1.0, 0.95], shad: [0.95, 0.99, 1.07], sat: 1.12, night: 0.12, rain: 0, lens: 0 },
+  { name: 'High noon', el: 47, az: 216, sunC: [1.0, 0.93, 0.82], sunI: 14.5, lo: [0.62, 0.78, 0.92], hi: [0.085, 0.24, 0.62], glow: [0.55, 0.5, 0.42], cloud: 0.5, fog: 0.00045, dens: 0.0003, hemi: '#b4d0ff', gnd: '#9a8a70', hemiI: 0.4, exp: 0.74, tint: [1.01, 1.0, 0.99], shad: [0.94, 1.0, 1.06], sat: 1.14, night: 0, rain: 0, lens: 0 },
+  { name: 'Last light', el: 6, az: 238, sunC: [1.0, 0.44, 0.17], sunI: 8.5, lo: [0.72, 0.36, 0.25], hi: [0.075, 0.095, 0.25], glow: [1.5, 0.48, 0.13], cloud: 0.62, fog: 0.0009, dens: 0.0010, hemi: '#8f8fc8', gnd: '#6a4c48', hemiI: 0.4, exp: 1.18, tint: [1.05, 0.985, 0.97], shad: [0.93, 0.95, 1.13], sat: 1.14, night: 1, rain: 0, lens: 0 },
 ];
 """)
 ed(r, "hemi.intensity = L.hemiI; sun.color.set(L.sun); sun.intensity = L.sunI; storm.sunI = L.sunI;", """hemi.intensity = L.hemiI; sun.color.setRGB(...L.sunC); sun.intensity = L.sunI; storm.sunI = L.sunI; { const e = L.el * Math.PI / 180, a = L.az * Math.PI / 180; SUN_DIR.set(Math.sin(a) * Math.cos(e), Math.sin(e), -Math.cos(a) * Math.cos(e)); SUN_OFFSET.copy(SUN_DIR).multiplyScalar(120); }
   SKY.uSunD.value.copy(SUN_DIR); SKY.uSunC.value.setRGB(...L.sunC).multiplyScalar(L.sunI / Math.PI); SKY.uCloud.value = L.cloud; NK = Math.max(0.2, L.night);""")
 ed(r, "  storm.on = L.bolt;", "  storm.on = 0;"); ed(r, "if (cityReady) { cityLook(i); buildEnv(); }", "if (cityReady) { cityLook(i); bakeSun(); buildEnv(); }")
 ed(r, "let lookIdx = -1;", "let lookIdx = -1, NK = 0.2; // NK: how much vehicle lamps show up against the daylight")
+# --- crisper picture: less blur, fringing and glow, contrast-aware sharpening, steady shading noise
+ed(r, "ca = (uCA + 0.0011) * (0.1 + r2 * 4.0)", "ca = uCA * (0.1 + r2 * 4.0)")
+ed(r, "uBloom: { value: 0.075 }", "uBloom: { value: 0.045 }")
+SRC[r] = SRC[r].replace("uGrain: { value: 0.012 }", "uGrain: { value: 0.004 }").replace("uVig: { value: 0.26 }", "uVig: { value: 0.17 }")
+ed(r, "CAMU.uFr.value = frameNo % 64;", "CAMU.uFr.value = 0;")
+ed(r, "clamp(0.55 * (1 / 60)", "clamp(0.13 * (1 / 60)"); ed(r, "0.15, 1.2); // a cut", "0.03, 0.35); // a cut"); ed(r, "player.boosting ? 0.05 : 0;", "player.boosting ? 0.018 : 0;"); ed(r, "own ? 2.75 : 0);", "own ? 3.6 : 0);")
+ed(r, "rad = 0.013 * uAmt", "rad = 0.0055 * uAmt")
+edcut(r, "    if (rg > max(0.05, mx * 0.13))", "    c += (h(gl_FragCoord.xy", """    if (rg > max(0.09, mx * 0.22)) { vec2 g = vec2(ls - ln, le - lw); vec2 dir = normalize(g + 1e-5) * uPx; vec3 a = 0.5 * (texture2D(tC, vUv + dir * 0.33).rgb + texture2D(tC, vUv - dir * 0.33).rgb); c = mix(m, a, uAA); }
+    { vec3 lo = min(m, min(min(n, s), min(e, w))), hi = max(m, max(max(n, s), max(e, w))), amp = sqrt(clamp(min(lo, 1.0 - hi) / max(hi, vec3(1e-3)), 0.0, 1.0)), k = -amp * uSharp; c = clamp((c + (n + s + e + w) * k) / (1.0 + 4.0 * k), 0.0, 1.0); } // sharpens texture, leaves hard edges alone
+""")
+ed(r, "uTime: { value: 0 }, uGrain: { value: 0.004 } }, `uniform sampler2D tC; uniform vec2 uPx; uniform float uTime, uGrain;", "uTime: { value: 0 }, uGrain: { value: 0.004 }, uAA: { value: 0.8 }, uSharp: { value: 0.15 } }, `uniform sampler2D tC; uniform vec2 uPx; uniform float uTime, uGrain, uAA, uSharp;")
+# reflections: sharper on the cars, one side of the box at a time so no frame is slower than the next; the sea mirrors the town, boats and trees only
+ed(r, "new THREE.WebGLCubeRenderTarget(128,", "new THREE.WebGLCubeRenderTarget(256,")
+ed(r, "function updateProbe(pos, faces = 2) {", "function updateProbe(pos, faces = 1) {")
+ed(r, "  if (probe.face >= 6) { probe.face = 0;", "  if (probe.face >= 6 && faces === 1 && !probe.wait) { probe.wait = 1; return; }\n  if (probe.face >= 6) { probe.wait = 0; probe.face = 0;")
+ed(r, "FX: 3, STATIC: 4 }", "FX: 3, STATIC: 4, MIRROR: 5 }")
+SRC[r] = SRC[r].replace("mirror.cam.layers.set(LAY.WORLD); mirror.cam.layers.enable(LAY.FX);", "mirror.cam.layers.set(LAY.MIRROR);")
+ed(r, "mc.far = 900;", "mc.far = 700;")
 # --- particles
 ed('fx1.js', "vec3 amb = cityHaze(vec3(0.0, 0.35, 0.94)) * 1.5 + vec3(0.02), dir = vec3(0.0, 0.02, 0.0), L;", "vec3 amb = cityHaze(vec3(0.0, 0.35, 0.94)) * 0.9 + uSunC * 0.42, dir = uSunD * 4.0, L;")
 ed('fx1.js', "vL = amb * 2.2 / (2.2 + dot(amb, vec3(0.3, 0.5, 0.2)));", "vL = amb * 5.0 / (5.0 + dot(amb, vec3(0.3, 0.5, 0.2)));")
@@ -130,8 +148,80 @@ rep("const ls = c.small ? 0.06 : 0.3; ox", "const ls = c.wall ? 0.16 : c.small ?
 rep("fxState.flash = 0.35;", "fxState.flash = 0.16;")
 rep("    if (v.state === 'gone') continue;\\n    let w = 0;", "    if (v.state === 'gone' || v.sunk) continue; // nothing left to look at under the water\\n    let w = 0;")
 rep("  _ac.multiplyScalar(1 / ws);", "  _ac.multiplyScalar(1 / ws); _ac.y = Math.max(_ac.y, 0.6);")
+# batched traffic
+rep("  const paint = new THREE.Color(colour), refLin = Math.pow(M.refLum, 2.2);", "  const paint = new THREE.Color(colour), refLin = Math.pow(M.refLum, 2.2); m.userData.cj = { M, paint };")
+rep("function buildVehicle(type, colour, isPlayer = false, tOv = null) {", FLEETJS + "\\nfunction buildVehicle(type, colour, isPlayer = false, tOv = null) {")
+rep("  BUILD.B = -t.H / 2; BUILD.dirt = isPlayer", "  if (!isPlayer) { const y = unpark(type, t, colour); if (y) return y; }\\n  BUILD.B = -t.H / 2; BUILD.dirt = isPlayer")
+rep("  A.parts.detailRef = detailList(A.parts, A.inner);\\n  return out;", "  A.parts.detailRef = detailList(A.parts, A.inner); if (!isPlayer) out.group.userData.yard = { key: yardKey(type, t, colour), colour, built: out };\\n  return out;")
+rep("function dropGhost(g) { for", "function dropGhost(g) { if (park(g.built)) return; for")
+rep("  scene.remove(v.group);\\n  disposeTree(v.group);", "  if (!(v.state === 'driven' && !v.tractor && v.group.userData.yard && intact(v) && (!v.trailer || v.parkOk) && park(v.group.userData.yard.built)) && !v.parked) { scene.remove(v.group); disposeTree(v.group); if (v.trailer && v.trailer.parked) { scene.remove(v.trailer.group); disposeTree(v.trailer.group); } }")
+rep("  if (v.trailer && v.trailer.state !== 'gone') removeVehicle(v.trailer);", "  if (v.trailer && v.trailer.state !== 'gone') { v.parkOk = v.state === 'driven' && !!v.group.userData.yard && intact(v) && intact(v.trailer); v.trailer.parked = v.parkOk; removeVehicle(v.trailer); }")
+rep("    g.visible = d2 < CULL_D2;\\n    setDetail(v.parts, d2);", "    setDetail(v.parts, d2);")
+rep("  for (const gh of ghostsIn.values()) cullGhost(gh, cx, cz);\\n  for (const gh of ghostsOut) cullGhost(gh, cx, cz);", "  fleetSync(cx, cz);")
+rep("if (v.state === 'gone' || !v.group.visible) continue; addBlob", "if (v.state === 'gone' || !v.shown) continue; addBlob")
+rep("function setLoose(v) {\\n  v.state = 'loose';", "function setLoose(v) {\\n  v.state = 'loose'; v.group.visible = true; v.group.matrixWorldAutoUpdate = true;")
+rep("function dent(veh, pointW, dirInW, depth, radius) {", "function dent(veh, pointW, dirInW, depth, radius) { veh.parts.touched = true;"); rep("function scrapePaint(veh, pointW, width, len) {", "function scrapePaint(veh, pointW, width, len) { veh.parts.touched = true;")
+# one matrix update a frame, not one for every pass
+rep("  frameNo++; renderer.info.reset();", "  frameNo++; renderer.info.reset(); scene.matrixWorldAutoUpdate = false; scene.updateMatrixWorld();")
+# steady chase camera: the lag behind the car is worked out exactly, so uneven frame times can't make the car swim on screen
+rep("    kPos = kLook = 1 - Math.pow(0.00003, dtReal);\\n  } else if", "    kPos = kLook = 1; chase(_tgtPos, cam.pos, 'cp', dtReal); chase(_tgtLook, cam.look, 'cl', dtReal);\\n  } else if")
+rep("function updateCamera(dtReal) {", """const _ch = { cp: new THREE.Vector3(), cl: new THREE.Vector3(), t: -9 };
+// T: where the camera wants to be now, x: where it is. Follows as if on a spring whose target moved in a straight line since the last frame; T becomes the answer
+function chase(T, x, k, dt) {
+  const P = _ch[k], R = 10.4, E = Math.exp(-R * dt), fresh = realClock - (_ch[k + 't'] ?? -9) < 0.2 && P.distanceToSquared(T) < 64; _ch[k + 't'] = realClock;
+  for (const a of ['x', 'y', 'z']) { const now = T[a], was = fresh ? P[a] : now, u = dt > 1e-5 ? (now - was) / dt : 0; P[a] = now; T[a] = now - ((was - x[a]) * E + u / R * (1 - E)); }
+}
+// A knock moves the camera in one smooth, quickly fading sway, not a random jump every frame
+function sway(o, a, t) { o.x += a * 0.16 * Math.sin(t * 27); o.y += a * 0.13 * Math.sin(t * 34 + 1.3); o.z += a * 0.10 * Math.sin(t * 23 + 2.1); }
+function updateCamera(dtReal) {""")
+i = s.index("  if (driving && sf > 0.3) { const a = 0.014"); j = s.index("\\n", i); s = s[:i] + s[j + 1:]
+rep("  cam.shake *= Math.exp(-dtReal * 5);\\n  if (cam.shake > 0.01) camera.position.add(new THREE.Vector3((Math.random() - 0.5) * cam.shake, (Math.random() - 0.5) * cam.shake, (Math.random() - 0.5) * cam.shake));", "  cam.shake *= Math.exp(-dtReal * 6); if (cam.shake > 0.01) sway(camera.position, cam.shake * (state === 'running' && !player.crashed ? 0.35 : 1), realClock);", 2)
+# shadow map moves in whole texels, so shadow edges don't crawl as you drive
+rep("  sun.target.position.copy(cam.look);\\n  sun.position.copy(cam.look).add(SUN_OFFSET);", "  aimSun(cam.look);"); rep("  sun.target.position.copy(cam.look); sun.position.copy(cam.look).add(SUN_OFFSET);", "  aimSun(cam.look);")
+rep("const _ch = {", """const _sx = new THREE.Vector3(), _sy = new THREE.Vector3(), _sz = new THREE.Vector3(), _sp2 = new THREE.Vector3();
+function aimSun(at) { _sz.copy(SUN_OFFSET).normalize(); _sx.set(0, 1, 0).cross(_sz).normalize(); _sy.crossVectors(_sz, _sx); const px = 96 / sun.shadow.mapSize.x, a = Math.round(at.dot(_sx) / px) * px, b = Math.round(at.dot(_sy) / px) * px, c = at.dot(_sz); _sp2.set(0, 0, 0).addScaledVector(_sx, a).addScaledVector(_sy, b).addScaledVector(_sz, c); sun.target.position.copy(_sp2); sun.position.copy(_sp2).add(SUN_OFFSET); }
+const _ch = {""")
+# frame clock: the browser's time stamps wobble by a millisecond or two; the screen doesn't
+rep("  const dtReal = Math.min(0.05, (now - last) / 1000);\\n  last = now;", "  const dtReal = Math.min(0.05, evenDt((now - last) / 1000));\\n  last = now;")
+rep("function frame(now) {", """const _dts = []; let _drift = 0, _per = 1 / 60;
+function evenDt(raw) {
+  if (raw > 0.1 || raw <= 0) { _drift = 0; return Math.max(raw, 1e-3); }
+  _dts.push(raw); if (_dts.length > 50) _dts.shift(); if (_dts.length >= 12) { const a = [..._dts].sort((x, y) => x - y); _per = a[Math.floor(a.length * 0.3)]; } // the shortest steady gap is one screen refresh
+  const n = Math.max(1, Math.round(raw / _per)), snap = n * _per; if (Math.abs(raw - snap) > _per * 0.35) { _drift = 0; return raw; }
+  _drift += raw - snap; if (Math.abs(_drift) > _per * 1.5) { _drift = 0; return raw; } const fix = THREE.MathUtils.clamp(_drift, -_per * 0.03, _per * 0.03); _drift -= fix; return snap + fix;
+}
+function frame(now) {""")
+# ---------- quality: resolution is the last thing to go, and only the graphics card's own time counts against it
+i = s.index("function setGfx(level) {"); j = s.index("// GFX_END"  ) if "// GFX_END" in s else s.index("\\n/* ------------------------------------------------------------------ loop */", i)
+s = s[:i] + GFXJS + s[j:]
+i = s.index("  const gl = renderer.getContext();\\n  const bench"); j = s.index("\\n} catch (e) { console.warn('warm-up'", i); s = s[:i] + "  await pickQuality();" + s[j:]
+rep("setGfx(window.__cjnFast - 1); }", "GFX.fixed = true; setGfx(window.__cjnFast - 1); }")
+rep("const GFX = { level: -1, slowT: 0, warm: 0, best: TOUCH_DEVICE ? 2 : 0, fastT: 0 };", "const GFX = { level: -1, slowT: 0, warm: 0, best: TOUCH_DEVICE ? 3 : 0, fastT: 0, ms: 0, want: 'auto' };")
+rep("  camera.updateMatrixWorld(); camera.matrixWorldInverse.copy(camera.matrixWorld).invert();\\n  buildLightGrid();", "  camera.updateMatrixWorld(); camera.matrixWorldInverse.copy(camera.matrixWorld).invert(); gpuBegin();\\n  buildLightGrid();")
+rep("blit(finMat, null);\\n", "blit(finMat, null); gpuEnd();\\n")
+rep('  <label for="tuneMusic">', """  <label for="tuneGfx"><span>Graphics <b id="tuneGfxV"></b></span><select id="tuneGfx"><option value="auto">Automatic</option><option value="0">Ultra (sharper than your screen)</option><option value="1">High</option><option value="2">Medium</option><option value="3">Low</option></select></label>
+  <label for="tuneMusic">""")
+rep("fps ${fpsAvg.toFixed(0)} · gfx ${GFX.level}", "fps ${fpsAvg.toFixed(0)} · gfx ${GFX.level} · card ${GFX.ms.toFixed(1)} ms · ${renderer.domElement.width}×${renderer.domElement.height} · draws ${renderer.info.render.calls}")
+rep("$('#tuneDone').addEventListener('click', () => toggleTune(false));", """$('#tuneDone').addEventListener('click', () => toggleTune(false));
+{ const sel = $('#tuneGfx'); sel.value = GFX.want; sel.addEventListener('change', () => { GFX.want = sel.value; try { localStorage.setItem('cjr-gfx-want', sel.value); } catch (_) {} GFX.slowT = GFX.fastT = GFX.warm = 0; if (sel.value !== 'auto') setGfx(+sel.value); else { GFX.best = 0; } }); setInterval(() => { if (!$('#tune').hidden) $('#tuneGfxV').textContent = `${renderer.domElement.width} × ${renderer.domElement.height} · ${fpsAvg.toFixed(0)} fps`; }, 500); }""")
+rep("cityReady = true;", "cityReady = true;\\nscene.traverse((o) => { if (!o.isMesh) return; const st = (o.layers.mask >> LAY.STATIC) & 1, tree = o.isInstancedMesh && (o.material === leafMat || o.material === barkMat); if (o === sky || (st && !(tree && o.userData.scrub))) o.layers.enable(LAY.MIRROR); if (tree || o.material === boardMat) o.layers.disable(LAY.PROBE); });\\nfor (const b of boats) b.im.layers.enable(LAY.MIRROR);")
+# full-size vehicle textures with surface relief and roughness, from the original models
+rep("async function loadModels() {", """const HD = {};
+async function loadHD() {
+  const one = async (n, k) => { try { const r = await fetch(new URL('models/hd/' + n + '_' + k + '.jpg', document.baseURI)); if (!r.ok) throw 0; const im = await createImageBitmap(await r.blob(), { imageOrientation: 'none', premultiplyAlpha: 'none', colorSpaceConversion: 'none' }); const t = new THREE.Texture(im); t.flipY = false; t.colorSpace = k === 'c' ? THREE.SRGBColorSpace : THREE.NoColorSpace; t.anisotropy = 16; t.needsUpdate = true; (HD[n] ||= {})[k] = t; } catch (e) { console.warn('hd', n, k); } };
+  if (!TOUCH_HD) await Promise.all(['player', 'coupe', 'fastback', 'estate', 'pickup', 'bus', 'boxtruck', 'hauler', 'tanker'].flatMap((n) => (n === 'estate' ? ['c'] : ['c', 'd']).map((k) => one(n, k))));
+}
+const TOUCH_HD = window.matchMedia && matchMedia('(pointer: coarse)').matches; // phones keep the smaller set
+async function loadModels() {
+  const hd = loadHD();""")
+rep("      if (WHITE_PAINT.has(name)) whitePaintMask(MODELS[name]);", "      if (WHITE_PAINT.has(name)) whitePaintMask(MODELS[name]);\\n      await hd; { const h = HD[name.split('_')[0]]; if (h && h.c) { MODELS[name].tex.dispose(); MODELS[name].tex = h.c; MODELS[name].det = h.d || null; } }")
+rep("sh.uniforms.uRef = { value: refLin };", "sh.uniforms.uRef = { value: refLin }; if (M.det) sh.uniforms.uDet = { value: M.det };")
+rep("  roughnessFactor = mix(mix(roughnessFactor, 0.34, mk.g), 0.24, pm);')", "' + (M.det ? '  vec3 dtl = texture2D(uDet, vMapUv).rgb; roughnessFactor = clamp(dtl.b, 0.08, 1.0);' : '') + '  roughnessFactor = mix(mix(roughnessFactor, 0.34, mk.g * 0.6), 0.24, pm);')")
+rep("  m.customProgramCacheKey = () => 'cjmodel';", """  if (M.det) { const f0 = m.userCompile(); m.onBeforeCompile = (sh) => { f0(sh); sh.fragmentShader = 'uniform sampler2D uDet; ' + sh.fragmentShader.replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+    { vec3 e0 = dFdx(-vViewPosition), e1 = dFdy(-vViewPosition); vec2 s0 = dFdx(vMapUv), s1 = dFdy(vMapUv); vec3 p1 = cross(e1, normal), p0 = cross(normal, e0), tT = p1 * s0.x + p0 * s1.x, tB = p1 * s0.y + p0 * s1.y; float dd = max(dot(tT, tT), dot(tB, tB)); if (dd > 0.0) { vec2 nd = (dtl.rg * 2.0 - 1.0) * vec2(1.0, -1.0); normal = normalize((tT * nd.x + tB * nd.y) * inversesqrt(dd) + normal * sqrt(max(0.05, 1.0 - dot(nd, nd)))); } }`); }; }
+  m.customProgramCacheKey = () => (M.det ? 'cjmodelhd' : 'cjmodel');""")
 rep("clearcoatNormal + (t1 * b.x + t2 * b.y) * 0.42 * wd * (0.4 + 0.6 * uRain)", "clearcoatNormal + (t1 * b.x + t2 * b.y) * 0.42 * wd * uRain")
 rep("emissive: '#fff1d6', emissiveIntensity: 16", "emissive: '#fff1d6', emissiveIntensity: 6"); rep("emissive: '#fff0d2', emissiveIntensity: 9,", "emissive: '#fff0d2', emissiveIntensity: 4,"); rep("emissiveMap: M.tex, emissiveIntensity: 13,", "emissiveMap: M.tex, emissiveIntensity: 5,")
 rep(" setGfx, GFX, applyLook,", " setGfx, GFX, applyLook, bakeSun, SM, inSea, harbour, LOOKS,")
 (R.parent / 'coast.html').write_text(s)''')
-exec(compile(b, 'assemble', 'exec'), {'SRC': SRC, 'R': N, '__file__': str(N / 'assemble.py'), '__name__': 'x'})
+exec(compile(b, 'assemble', 'exec'), {'SRC': SRC, 'FLEETJS': (C / 'fleet.js').read_text(), 'GFXJS': (C / 'gfx.js').read_text(), 'R': N, '__file__': str(N / 'assemble.py'), '__name__': 'x'})
