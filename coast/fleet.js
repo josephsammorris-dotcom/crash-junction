@@ -2,7 +2,7 @@
 // An undamaged vehicle is one of a handful of kinds, so each kind is drawn once with a list of positions, paint colours, wheel angles and brake lights
 // (about 6 draws a kind however many are on the road, instead of 10 to 40 for every single vehicle). A vehicle gets its own, breakable set of parts the
 // moment something hits it. Further off, a lighter copy of the same model is used.
-const FLEET = new Map(), FLEET_MAX = 96, FLEET_NEAR2 = 70 * 70, _fm = new THREE.Matrix4(), _fm2 = new THREE.Matrix4(), _fc = new THREE.Color();
+const FLEET = new Map(), FLEET_MAX = 96, FLEET_NEAR2 = PHONE ? 26 * 26 : 70 * 70, _fm = new THREE.Matrix4(), _fm2 = new THREE.Matrix4(), _fc = new THREE.Color();
 const intact = (v) => v.state === 'driven' && v.sev < 0.001 && !v.fire && !v.burnt && !v.parts.touched;
 function cjOf(inner) { let r = null; inner.traverse((o) => { if (!r && o.isMesh && o.material.userData && o.material.userData.cj) r = o.material.userData.cj; }); return r; }
 function fleetMat(src, kind) {
@@ -47,7 +47,7 @@ function fleetKind(key, built) {
   const set = (far) => {
     const S = { n: 0, m: new THREE.InstancedBufferAttribute(new Float32Array(FLEET_MAX * 16), 16), paint: new THREE.InstancedBufferAttribute(new Float32Array(FLEET_MAX * 3), 3), anim: new THREE.InstancedBufferAttribute(new Float32Array(FLEET_MAX * 3), 3), meshes: [] }; for (const a of [S.m, S.paint, S.anim]) a.setUsage(THREE.DynamicDrawUsage);
     for (const [kind, B0] of near) {
-      if (far && !B0.big) continue; const B = far ? lighter(B0, 0.085) : B0; if (!B.i.length) continue; const g = new THREE.BufferGeometry(), f = (n, a, s) => g.setAttribute(n, new THREE.Float32BufferAttribute(a, s)); f('position', B.p, 3); f('normal', B.n, 3); f('uv', B.u, 2); f('color', B.c, 3); f('aWh', B.w, 4); g.setIndex(B.i);
+      if (far && !B0.big) continue; const B = far ? lighter(B0, PHONE ? 0.15 : 0.085) : B0; if (!B.i.length) continue; const g = new THREE.BufferGeometry(), f = (n, a, s) => g.setAttribute(n, new THREE.Float32BufferAttribute(a, s)); f('position', B.p, 3); f('normal', B.n, 3); f('uv', B.u, 2); f('color', B.c, 3); f('aWh', B.w, 4); g.setIndex(B.i);
       g.setAttribute('iPaint', S.paint); g.setAttribute('iAnim', S.anim); SHARED_GEO.add(g);
       const im = new THREE.InstancedMesh(g, B0.fm || (B0.fm = fleetMat(B0.mat, kind)), FLEET_MAX); im.instanceMatrix = S.m; im.frustumCulled = false; im.castShadow = B0.cast && !far; im.receiveShadow = true; im.renderOrder = B0.order; im.count = 0; im.visible = false; scene.add(im); S.meshes.push(im); mirrorHide.push(im);
     }

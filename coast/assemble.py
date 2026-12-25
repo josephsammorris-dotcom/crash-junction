@@ -44,7 +44,7 @@ const SHADOW_GLSL = `
     if (min(c.x, c.y) > 0.004 && max(c.x, c.y) < 0.996) { for (int i = 0; i < 9; i++) { vec2 o = vec2(float(i % 3) - 1.0, float(i / 3) - 1.0) * 1.15 / 4096.0; s += textureLod(uSM0, vec3(c.xy + o, c.z), 0.0); } return s / 9.0; }
     c = (uSMM1 * vec4(wp + wn * 0.55, 1.0)).xyz; if (min(c.x, c.y) < 0.002 || max(c.x, c.y) > 0.998 || c.z > 0.999) return 1.0; for (int i = 0; i < 9; i++) { vec2 o = vec2(float(i % 3) - 1.0, float(i / 3) - 1.0) * 0.8 / 4096.0; s += textureLod(uSM1, vec3(c.xy + o, c.z), 0.0); } return s / 9.0; }`;
 function bakeSun() {
-  if (!SM.maps) SM.maps = [smRT(4096), smRT(4096)]; SHU.uSM0.value = SHU.uSM1.value = SM.none.depthTexture; const c = SM.cam, old = renderer.getRenderTarget(), su = renderer.shadowMap.needsUpdate, ro = WET.uReflOn.value; renderer.shadowMap.needsUpdate = false; WET.uReflOn.value = 0; c.layers.set(LAY.STATIC);
+  if (!SM.maps) SM.maps = [smRT(4096), smRT(PHONE ? 2048 : 4096)]; SHU.uSM0.value = SHU.uSM1.value = SM.none.depthTexture; const c = SM.cam, old = renderer.getRenderTarget(), su = renderer.shadowMap.needsUpdate, ro = WET.uReflOn.value; renderer.shadowMap.needsUpdate = false; WET.uReflOn.value = 0; c.layers.set(LAY.STATIC);
   [[0, 6, 4, 92, 420], [-40, 10, -110, 400, 1300]].forEach(([x, y, z, half, far], i) => { c.left = -half; c.right = half; c.top = half; c.bottom = -half; c.near = 1; c.far = far; c.position.set(x, y, z).addScaledVector(SUN_DIR, far * 0.55); c.up.set(0, 1, 0); c.lookAt(x, y, z); c.updateProjectionMatrix(); c.updateMatrixWorld(true); renderer.setRenderTarget(SM.maps[i]); renderer.clear(); renderer.render(scene, c); SHU['uSMM' + i].value.set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5 - (i ? 0.0009 : 0.0004), 0, 0, 0, 1).multiply(c.projectionMatrix).multiply(c.matrixWorldInverse); });
   renderer.setRenderTarget(old); renderer.shadowMap.needsUpdate = su; WET.uReflOn.value = ro; SHU.uSM0.value = SM.maps[0].depthTexture; SHU.uSM1.value = SM.maps[1].depthTexture;
 }
@@ -114,6 +114,10 @@ ed('fx2.js', "k = (broke > 1.1 ? 0 : 1) * flick;", "k = (broke > 1.1 ? 0 : 1) * 
 ed('fx2.js', "opacity: 0.8, depthWrite", "opacity: 0.62, depthWrite")
 # --- interface
 SRC['ui.css'] = SRC['ui.css'].replace('</style>', """
+@media (max-width: 600px) and (min-height: 521px) { .flash { bottom: calc(118px + env(safe-area-inset-bottom, 0px)) !important; } .boostmeter { top: calc(112px + env(safe-area-inset-top, 0px)); } .sbtn { height: clamp(84px, 12vh, 116px); background: rgba(22,25,33,.34); border-color: rgba(244,241,232,.25); } body.touchmode .hud-bl { bottom: calc(clamp(84px, 12vh, 116px) + 30px + env(safe-area-inset-bottom, 0px)); } }
+body.touchmode[data-ui="running"] .tune-toggle { display: block; } body.touchmode .tune-toggle { right: auto; bottom: auto; left: calc(14px + env(safe-area-inset-left, 0px)); top: calc(152px + env(safe-area-inset-top, 0px)); padding: 9px 12px; font-size: 12px; }
+@media (max-width: 1199px) and (min-height: 521px) { .title-wrap { grid-template-columns: minmax(0, 1fr); } } @media (max-width: 719px) and (min-height: 521px) { .card.title-card { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 600px) { .title-wrap { width: 100%; } .card.title-card { padding: 18px 16px; box-sizing: border-box; min-width: 0; max-width: 100%; } }
 /* ---- Riviera: sea-blue ink and sunlit yellow */
 :root { --panel-solid: rgba(8, 34, 48, 0.88); --yellow: #FFD25E; --ink-dim: #B9D0D8; } body { background: #0c2f40; }
 .logo-type em { color: #FFD25E; -webkit-text-stroke: 0; text-shadow: 0 10px 60px rgba(0,30,45,.45); animation: none; } .logo-type { text-shadow: 0 4px 40px rgba(0,30,45,.5); }
@@ -148,6 +152,10 @@ rep("const ls = c.small ? 0.06 : 0.3; ox", "const ls = c.wall ? 0.16 : c.small ?
 rep("fxState.flash = 0.35;", "fxState.flash = 0.16;")
 rep("    if (v.state === 'gone') continue;\\n    let w = 0;", "    if (v.state === 'gone' || v.sunk) continue; // nothing left to look at under the water\\n    let w = 0;")
 rep("  _ac.multiplyScalar(1 / ws);", "  _ac.multiplyScalar(1 / ws); _ac.y = Math.max(_ac.y, 0.6);")
+# photographed surfaces
+rep("const MAT_UNIFORMS = { ...LU,", PHOTOJS + "const MAT_UNIFORMS = { ...LU, ...PHOTO,")
+rep("CFG.dof && GFX.level < 2 ? 1 : 0", "CFG.dof && Q.dof ? 1 : 0")
+# tall phone screens: sit back and higher so the car clears the buttons
 # batched traffic
 rep("  const paint = new THREE.Color(colour), refLin = Math.pow(M.refLum, 2.2);", "  const paint = new THREE.Color(colour), refLin = Math.pow(M.refLum, 2.2); m.userData.cj = { M, paint };")
 rep("function buildVehicle(type, colour, isPlayer = false, tOv = null) {", FLEETJS + "\\nfunction buildVehicle(type, colour, isPlayer = false, tOv = null) {")
@@ -164,7 +172,7 @@ rep("function dent(veh, pointW, dirInW, depth, radius) {", "function dent(veh, p
 # one matrix update a frame, not one for every pass
 rep("  frameNo++; renderer.info.reset();", "  frameNo++; renderer.info.reset(); scene.matrixWorldAutoUpdate = false; scene.updateMatrixWorld();")
 # steady chase camera: the lag behind the car is worked out exactly, so uneven frame times can't make the car swim on screen
-rep("    kPos = kLook = 1 - Math.pow(0.00003, dtReal);\\n  } else if", "    kPos = kLook = 1; chase(_tgtPos, cam.pos, 'cp', dtReal); chase(_tgtLook, cam.look, 'cl', dtReal);\\n  } else if")
+rep("    kPos = kLook = 1 - Math.pow(0.00003, dtReal);\\n  } else if", "    if (camera.aspect < 0.8) { _tgtPos.x -= _fwd.x * 0.9; _tgtPos.z -= _fwd.z * 0.9; _tgtPos.y += 0.85; _tgtLook.y -= 1.5; }\\n    kPos = kLook = 1; chase(_tgtPos, cam.pos, 'cp', dtReal); chase(_tgtLook, cam.look, 'cl', dtReal);\\n  } else if")
 rep("function updateCamera(dtReal) {", """const _ch = { cp: new THREE.Vector3(), cl: new THREE.Vector3(), t: -9 };
 // T: where the camera wants to be now, x: where it is. Follows as if on a spring whose target moved in a straight line since the last frame; T becomes the answer
 function chase(T, x, k, dt) {
@@ -196,15 +204,15 @@ i = s.index("function setGfx(level) {"); j = s.index("// GFX_END"  ) if "// GFX_
 s = s[:i] + GFXJS + s[j:]
 i = s.index("  const gl = renderer.getContext();\\n  const bench"); j = s.index("\\n} catch (e) { console.warn('warm-up'", i); s = s[:i] + "  await pickQuality();" + s[j:]
 rep("setGfx(window.__cjnFast - 1); }", "GFX.fixed = true; setGfx(window.__cjnFast - 1); }")
-rep("const GFX = { level: -1, slowT: 0, warm: 0, best: TOUCH_DEVICE ? 2 : 0, fastT: 0 };", "const GFX = { level: -1, slowT: 0, warm: 0, best: TOUCH_DEVICE ? 3 : 0, fastT: 0, ms: 0, want: 'auto' };")
+rep("const GFX = { level: -1, slowT: 0, warm: 0, best: TOUCH_DEVICE ? 2 : 0, fastT: 0 };", "const GFX = { level: -1, slowT: 0, warm: 0, best: 0, fastT: 0, ms: 0, want: 'auto' };")
 rep("  camera.updateMatrixWorld(); camera.matrixWorldInverse.copy(camera.matrixWorld).invert();\\n  buildLightGrid();", "  camera.updateMatrixWorld(); camera.matrixWorldInverse.copy(camera.matrixWorld).invert(); gpuBegin();\\n  buildLightGrid();")
 rep("blit(finMat, null);\\n", "blit(finMat, null); gpuEnd();\\n")
 rep('  <label for="tuneMusic">', """  <label for="tuneGfx"><span>Graphics <b id="tuneGfxV"></b></span><select id="tuneGfx"><option value="auto">Automatic</option><option value="0">Ultra (sharper than your screen)</option><option value="1">High</option><option value="2">Medium</option><option value="3">Low</option></select></label>
   <label for="tuneMusic">""")
 rep("fps ${fpsAvg.toFixed(0)} · gfx ${GFX.level}", "fps ${fpsAvg.toFixed(0)} · gfx ${GFX.level} · card ${GFX.ms.toFixed(1)} ms · ${renderer.domElement.width}×${renderer.domElement.height} · draws ${renderer.info.render.calls}")
 rep("$('#tuneDone').addEventListener('click', () => toggleTune(false));", """$('#tuneDone').addEventListener('click', () => toggleTune(false));
-{ const sel = $('#tuneGfx'); sel.value = GFX.want; sel.addEventListener('change', () => { GFX.want = sel.value; try { localStorage.setItem('cjr-gfx-want', sel.value); } catch (_) {} GFX.slowT = GFX.fastT = GFX.warm = 0; if (sel.value !== 'auto') setGfx(+sel.value); else { GFX.best = 0; } }); setInterval(() => { if (!$('#tune').hidden) $('#tuneGfxV').textContent = `${renderer.domElement.width} × ${renderer.domElement.height} · ${fpsAvg.toFixed(0)} fps`; }, 500); }""")
-rep("cityReady = true;", "cityReady = true;\\nscene.traverse((o) => { if (!o.isMesh) return; const st = (o.layers.mask >> LAY.STATIC) & 1, tree = o.isInstancedMesh && (o.material === leafMat || o.material === barkMat); if (o === sky || (st && !(tree && o.userData.scrub))) o.layers.enable(LAY.MIRROR); if (tree || o.material === boardMat) o.layers.disable(LAY.PROBE); });\\nfor (const b of boats) b.im.layers.enable(LAY.MIRROR);")
+{ const sel = $('#tuneGfx'); if (TOUCH_DEVICE) ['Automatic', 'Sharpest (full screen resolution)', 'High', 'Medium', 'Fastest'].forEach((n, i) => { sel.options[i].textContent = n; }); sel.value = GFX.want; sel.addEventListener('change', () => { GFX.want = sel.value; try { localStorage.setItem('cjr-gfx-want', sel.value); } catch (_) {} GFX.slowT = GFX.fastT = GFX.warm = 0; if (sel.value !== 'auto') setGfx(+sel.value); else { GFX.best = 0; } }); setInterval(() => { if (!$('#tune').hidden) $('#tuneGfxV').textContent = `${renderer.domElement.width} × ${renderer.domElement.height} · ${fpsAvg.toFixed(0)} fps`; }, 500); }""")
+rep("cityReady = true;", "cityReady = true;\\nscene.traverse((o) => { if (!o.isMesh) return; const st = (o.layers.mask >> LAY.STATIC) & 1, tree = o.isInstancedMesh && (o.material === leafMat || o.material === barkMat); if (o === sky || (st && !(tree && (PHONE || o.userData.scrub)))) o.layers.enable(LAY.MIRROR); if (tree || o.material === boardMat) o.layers.disable(LAY.PROBE); });\\nfor (const b of boats) b.im.layers.enable(LAY.MIRROR);")
 # full-size vehicle textures with surface relief and roughness, from the original models
 rep("async function loadModels() {", """const HD = {};
 async function loadHD() {
@@ -213,7 +221,7 @@ async function loadHD() {
 }
 const TOUCH_HD = window.matchMedia && matchMedia('(pointer: coarse)').matches; // phones keep the smaller set
 async function loadModels() {
-  const hd = loadHD();""")
+  const hd = Promise.all([loadHD(), loadPhotos()]);""")
 rep("      if (WHITE_PAINT.has(name)) whitePaintMask(MODELS[name]);", "      if (WHITE_PAINT.has(name)) whitePaintMask(MODELS[name]);\\n      await hd; { const h = HD[name.split('_')[0]]; if (h && h.c) { MODELS[name].tex.dispose(); MODELS[name].tex = h.c; MODELS[name].det = h.d || null; } }")
 rep("sh.uniforms.uRef = { value: refLin };", "sh.uniforms.uRef = { value: refLin }; if (M.det) sh.uniforms.uDet = { value: M.det };")
 rep("  roughnessFactor = mix(mix(roughnessFactor, 0.34, mk.g), 0.24, pm);')", "' + (M.det ? '  vec3 dtl = texture2D(uDet, vMapUv).rgb; roughnessFactor = clamp(dtl.b, 0.08, 1.0);' : '') + '  roughnessFactor = mix(mix(roughnessFactor, 0.34, mk.g * 0.6), 0.24, pm);')")
@@ -224,4 +232,4 @@ rep("clearcoatNormal + (t1 * b.x + t2 * b.y) * 0.42 * wd * (0.4 + 0.6 * uRain)",
 rep("emissive: '#fff1d6', emissiveIntensity: 16", "emissive: '#fff1d6', emissiveIntensity: 6"); rep("emissive: '#fff0d2', emissiveIntensity: 9,", "emissive: '#fff0d2', emissiveIntensity: 4,"); rep("emissiveMap: M.tex, emissiveIntensity: 13,", "emissiveMap: M.tex, emissiveIntensity: 5,")
 rep(" setGfx, GFX, applyLook,", " setGfx, GFX, applyLook, bakeSun, SM, inSea, harbour, LOOKS,")
 (R.parent / 'coast.html').write_text(s)''')
-exec(compile(b, 'assemble', 'exec'), {'SRC': SRC, 'FLEETJS': (C / 'fleet.js').read_text(), 'GFXJS': (C / 'gfx.js').read_text(), 'R': N, '__file__': str(N / 'assemble.py'), '__name__': 'x'})
+exec(compile(b, 'assemble', 'exec'), {'SRC': SRC, 'FLEETJS': (C / 'fleet.js').read_text(), 'GFXJS': (C / 'gfx.js').read_text(), 'PHOTOJS': (C / 'photo.js').read_text(), 'R': N, '__file__': str(N / 'assemble.py'), '__name__': 'x'})
