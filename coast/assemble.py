@@ -98,12 +98,30 @@ edcut(r, "    if (rg > max(0.05, mx * 0.13))", "    c += (h(gl_FragCoord.xy", ""
 """)
 ed(r, "uTime: { value: 0 }, uGrain: { value: 0.004 } }, `uniform sampler2D tC; uniform vec2 uPx; uniform float uTime, uGrain;", "uTime: { value: 0 }, uGrain: { value: 0.004 }, uAA: { value: 0.8 }, uSharp: { value: 0.15 } }, `uniform sampler2D tC; uniform vec2 uPx; uniform float uTime, uGrain, uAA, uSharp;")
 # reflections: sharper on the cars, one side of the box at a time so no frame is slower than the next; the sea mirrors the town, boats and trees only
-ed(r, "new THREE.WebGLCubeRenderTarget(128,", "new THREE.WebGLCubeRenderTarget(256,")
+ed(r, "new THREE.WebGLCubeRenderTarget(128,", "new THREE.WebGLCubeRenderTarget(PHONE ? 128 : 256,")
 ed(r, "function updateProbe(pos, faces = 2) {", "function updateProbe(pos, faces = 1) {")
 ed(r, "  if (probe.face >= 6) { probe.face = 0;", "  if (probe.face >= 6 && faces === 1 && !probe.wait) { probe.wait = 1; return; }\n  if (probe.face >= 6) { probe.wait = 0; probe.face = 0;")
 ed(r, "FX: 3, STATIC: 4 }", "FX: 3, STATIC: 4, MIRROR: 5 }")
 SRC[r] = SRC[r].replace("mirror.cam.layers.set(LAY.WORLD); mirror.cam.layers.enable(LAY.FX);", "mirror.cam.layers.set(LAY.MIRROR);")
 ed(r, "mc.far = 900;", "mc.far = 700;")
+# --- phones: the same picture from far fewer sums per pixel
+ed(r, "const NOISE_GLSL = `", """const NOISE_TEX = (() => { // every cloudy pattern in the game, worked out once and looked up from then on. R: four layers of detail, G: one
+  if (!PHONE) return null; const N = 1024, C = 32, h = new Float32Array(256 * 256); let s = 1234567; for (let i = 0; i < h.length; i++) { s = (s * 16807) % 2147483647; h[i] = s / 2147483647; }
+  const d = new Uint8Array(N * N * 4), n = (x, y, per, o) => { const i = Math.floor(x), j = Math.floor(y); let f = x - i, g = y - j; f = f * f * (3 - 2 * f); g = g * g * (3 - 2 * g); const a = (p, q) => h[(((q % per) + o) & 255) * 256 + (((p % per) + o * 3) & 255)]; return (a(i, j) * (1 - f) + a(i + 1, j) * f) * (1 - g) + (a(i, j + 1) * (1 - f) + a(i + 1, j + 1) * f) * g; };
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const u = x / N * C, v = y / N * C, k = (y * N + x) * 4, a = n(u, v, C, 0); d[k] = 255 * (a * 0.5 + n(u * 2, v * 2, C * 2, 11) * 0.27 + n(u * 4, v * 4, C * 4, 23) * 0.15 + n(u * 8, v * 8, 256, 37) * 0.08); d[k + 1] = 255 * a; d[k + 3] = 255; }
+  const t = new THREE.DataTexture(d, N, N); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.needsUpdate = true; return t;
+})(); if (PHONE) MAT_UNIFORMS.uNz = { value: NOISE_TEX };
+const NOISE_HQ = `""")
+ed(r, "nz_n(p * 8.3 + 1.7) * 0.08; }`;", """nz_n(p * 8.3 + 1.7) * 0.08; }`;
+const NOISE_GLSL = !PHONE ? NOISE_HQ : NOISE_HQ.slice(0, NOISE_HQ.indexOf('float nz_n(')) + 'uniform sampler2D uNz; float nz_n(vec2 p){ return texture(uNz, p * 0.03125).g; } float nz_f(vec2 p){ return texture(uNz, p * 0.03125).r; }';""")
+ed(r, "for (int k = 0; k < 4; k++) {\n        if (clEnd) break;", "for (int k = 0; k < ${PHONE ? 1 : 4}; k++) {\n        if (clEnd) break;")
+ed(r, "renderer.shadowMap.type = THREE.PCFSoftShadowMap;", """const PHONE = !!(window.matchMedia && matchMedia('(pointer: coarse)').matches);
+renderer.shadowMap.type = PHONE ? THREE.BasicShadowMap : THREE.PCFSoftShadowMap;
+if (PHONE) { const a = 'shadow = texture2DCompare( shadowMap, shadowCoord.xy, shadowCoord.z );', c = THREE.ShaderChunk.shadowmap_pars_fragment; if (c.includes(a)) THREE.ShaderChunk.shadowmap_pars_fragment = c.replace(a, '{ float an = 6.2832 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))); vec2 o = vec2(cos(an), sin(an)) * 1.1 / shadowMapSize, q = vec2(-o.y, o.x); shadow = 0.25 * (texture2DCompare(shadowMap, shadowCoord.xy + o, shadowCoord.z) + texture2DCompare(shadowMap, shadowCoord.xy - o, shadowCoord.z) + texture2DCompare(shadowMap, shadowCoord.xy + q * 0.6, shadowCoord.z) + texture2DCompare(shadowMap, shadowCoord.xy - q * 0.6, shadowCoord.z)); }'); }""")
+ed(r, "const SHU = {", "const SMT = PHONE ? ['i < 4', 'vec2(float(i % 2) - 0.5, float(i / 2) - 0.5) * 1.5', '4.0'] : ['i < 9', 'vec2(float(i % 3) - 1.0, float(i / 3) - 1.0) * 1.15', '9.0'];\nconst SHU = {")
+SRC[r] = SRC[r].replace("for (int i = 0; i < 9; i++) { vec2 o = vec2(float(i % 3) - 1.0, float(i / 3) - 1.0) * 1.15 / 4096.0;", "for (int i = 0; ${SMT[0]}; i++) { vec2 o = ${SMT[1]} / 4096.0;").replace("for (int i = 0; i < 9; i++) { vec2 o = vec2(float(i % 3) - 1.0, float(i / 3) - 1.0) * 0.8 / 4096.0;", "for (int i = 0; ${SMT[0]}; i++) { vec2 o = ${SMT[1]} * 0.7 / 4096.0;").replace("return s / 9.0;", "return s / ${SMT[2]};"); assert SRC[r].count("${SMT[2]}") == 2 and SRC[r].count("${SMT[0]}") == 2
+# the sky goes in last, only where nothing covers it
+ed(r, "sky.renderOrder = -10;", "sky.renderOrder = 6;")
 # --- particles
 ed('fx1.js', "vec3 amb = cityHaze(vec3(0.0, 0.35, 0.94)) * 1.5 + vec3(0.02), dir = vec3(0.0, 0.02, 0.0), L;", "vec3 amb = cityHaze(vec3(0.0, 0.35, 0.94)) * 0.9 + uSunC * 0.42, dir = uSunD * 4.0, L;")
 ed('fx1.js', "vL = amb * 2.2 / (2.2 + dot(amb, vec3(0.3, 0.5, 0.2)));", "vL = amb * 5.0 / (5.0 + dot(amb, vec3(0.3, 0.5, 0.2)));")
@@ -157,9 +175,26 @@ rep("const MAT_UNIFORMS = { ...LU,", PHOTOJS + "const MAT_UNIFORMS = { ...LU, ..
 rep("CFG.dof && GFX.level < 2 ? 1 : 0", "CFG.dof && Q.dof ? 1 : 0")
 # tall phone screens: sit back and higher so the car clears the buttons
 # batched traffic
+rep("const dtReal = Math.min(0.05, (now - last) / 1000);", "if (PACE.on && !pace(now)) { requestAnimationFrame(frame); return; }\\n  const dtReal = Math.min(0.05, (now - last) / 1000);")
+rep("function flushNormals() {", """function quickNormals(g) { // the same sum three.js does, straight on the numbers: a crash used to hold everything up while panels were re-lit
+  const P = g.attributes.position, N = g.attributes.normal; if (!N || P.isInterleavedBufferAttribute || N.isInterleavedBufferAttribute || !(N.array instanceof Float32Array)) { g.computeVertexNormals(); return; }
+  const p = P.array, n = N.array, ix = g.index && g.index.array, c = ix ? ix.length : P.count; n.fill(0);
+  for (let i = 0; i < c; i += 3) { const a = (ix ? ix[i] : i) * 3, b = (ix ? ix[i + 1] : i + 1) * 3, d = (ix ? ix[i + 2] : i + 2) * 3, bx = p[b], by = p[b + 1], bz = p[b + 2], ex = p[d] - bx, ey = p[d + 1] - by, ez = p[d + 2] - bz, fx = p[a] - bx, fy = p[a + 1] - by, fz = p[a + 2] - bz, x = ey * fz - ez * fy, y = ez * fx - ex * fz, z = ex * fy - ey * fx;
+    n[a] += x; n[a + 1] += y; n[a + 2] += z; n[b] += x; n[b + 1] += y; n[b + 2] += z; n[d] += x; n[d + 1] += y; n[d + 2] += z; }
+  for (let i = 0; i < n.length; i += 3) { const l = 1 / (Math.sqrt(n[i] * n[i] + n[i + 1] * n[i + 1] + n[i + 2] * n[i + 2]) || 1); n[i] *= l; n[i + 1] *= l; n[i + 2] *= l; } N.needsUpdate = true;
+}
+function flushNormals() {""")
+rep("      g.computeVertexNormals(); const n = g.attributes.normal.array;", "      quickNormals(g); const n = g.attributes.normal.array;")
+rep("    } else g.computeVertexNormals();", "    } else quickNormals(g);")
+rep("    makeLoose(dv); ignite(dv, 0.9);", """    makeLoose(dv);
+    // and rehearse the smash itself: the first real one used to catch the machine cold and hang for a moment
+    for (const u of vehicles.filter((v) => v !== dv && v.state === 'driven' && !v.tractor && !v.trailer).slice(0, 6)) { makeLoose(u); u.body.quaternion.vmult(LOCAL_Z, _f); const d = new THREE.Vector3(-_f.x, 0, -_f.z);
+      for (let k = 0; k < 8; k++) applyHit({ v: u, vel: 9 + k * 3, point: new THREE.Vector3(u.body.position.x + _f.x * u.t.L * 0.48, u.body.position.y, u.body.position.z + _f.z * u.t.L * 0.48), dirIn: d, otherMass: 1400, isGround: false }); flushNormals(); await loadStage('Warming up…'); }
+    ignite(dv, 0.9);""")
+rep("  await loadStage('Checking graphics…');", "  await stockYard(); await loadStage('Checking graphics…');")
 rep("  const paint = new THREE.Color(colour), refLin = Math.pow(M.refLum, 2.2);", "  const paint = new THREE.Color(colour), refLin = Math.pow(M.refLum, 2.2); m.userData.cj = { M, paint };")
 rep("function buildVehicle(type, colour, isPlayer = false, tOv = null) {", FLEETJS + "\\nfunction buildVehicle(type, colour, isPlayer = false, tOv = null) {")
-rep("  BUILD.B = -t.H / 2; BUILD.dirt = isPlayer", "  if (!isPlayer) { const y = unpark(type, t, colour); if (y) return y; }\\n  BUILD.B = -t.H / 2; BUILD.dirt = isPlayer")
+rep("  BUILD.B = -t.H / 2; BUILD.dirt = isPlayer", "  if (!isPlayer && !YARD.fresh) { const y = unpark(type, t, colour); if (y) return y; }\\n  BUILD.B = -t.H / 2; BUILD.dirt = isPlayer")
 rep("  A.parts.detailRef = detailList(A.parts, A.inner);\\n  return out;", "  A.parts.detailRef = detailList(A.parts, A.inner); if (!isPlayer) out.group.userData.yard = { key: yardKey(type, t, colour), colour, built: out };\\n  return out;")
 rep("function dropGhost(g) { for", "function dropGhost(g) { if (park(g.built)) return; for")
 rep("  scene.remove(v.group);\\n  disposeTree(v.group);", "  if (!(v.state === 'driven' && !v.tractor && v.group.userData.yard && intact(v) && (!v.trailer || v.parkOk) && park(v.group.userData.yard.built)) && !v.parked) { scene.remove(v.group); disposeTree(v.group); if (v.trailer && v.trailer.parked) { scene.remove(v.trailer.group); disposeTree(v.trailer.group); } }")
@@ -211,7 +246,7 @@ rep('  <label for="tuneMusic">', """  <label for="tuneGfx"><span>Graphics <b id=
   <label for="tuneMusic">""")
 rep("fps ${fpsAvg.toFixed(0)} · gfx ${GFX.level}", "fps ${fpsAvg.toFixed(0)} · gfx ${GFX.level} · card ${GFX.ms.toFixed(1)} ms · ${renderer.domElement.width}×${renderer.domElement.height} · draws ${renderer.info.render.calls}")
 rep("$('#tuneDone').addEventListener('click', () => toggleTune(false));", """$('#tuneDone').addEventListener('click', () => toggleTune(false));
-{ const sel = $('#tuneGfx'); if (TOUCH_DEVICE) ['Automatic', 'Sharpest (full screen resolution)', 'High', 'Medium', 'Fastest'].forEach((n, i) => { sel.options[i].textContent = n; }); sel.value = GFX.want; sel.addEventListener('change', () => { GFX.want = sel.value; try { localStorage.setItem('cjr-gfx-want', sel.value); } catch (_) {} GFX.slowT = GFX.fastT = GFX.warm = 0; if (sel.value !== 'auto') setGfx(+sel.value); else { GFX.best = 0; } }); setInterval(() => { if (!$('#tune').hidden) $('#tuneGfxV').textContent = `${renderer.domElement.width} × ${renderer.domElement.height} · ${fpsAvg.toFixed(0)} fps`; }, 500); }""")
+{ const sel = $('#tuneGfx'); if (TOUCH_DEVICE) ['Automatic', 'Sharpest (full screen resolution)', 'High', 'Medium', 'Fastest'].forEach((n, i) => { sel.options[i].textContent = n; }); sel.value = GFX.want; sel.addEventListener('change', () => { GFX.want = sel.value; try { localStorage.setItem('cjr-gfx-want', sel.value); } catch (_) {} GFX.slowT = GFX.fastT = GFX.warm = 0; PACE.half = PACE.trial = false; PACE.bad = PACE.good = PACE.cap = 0; if (sel.value !== 'auto') setGfx(+sel.value); else { GFX.best = 0; } }); setInterval(() => { if (!$('#tune').hidden) $('#tuneGfxV').textContent = `${renderer.domElement.width} × ${renderer.domElement.height} · ${fpsAvg.toFixed(0)} fps`; }, 500); }""")
 rep("cityReady = true;", "cityReady = true;\\nscene.traverse((o) => { if (!o.isMesh) return; const st = (o.layers.mask >> LAY.STATIC) & 1, tree = o.isInstancedMesh && (o.material === leafMat || o.material === barkMat); if (o === sky || (st && !(tree && (PHONE || o.userData.scrub)))) o.layers.enable(LAY.MIRROR); if (tree || o.material === boardMat) o.layers.disable(LAY.PROBE); });\\nfor (const b of boats) b.im.layers.enable(LAY.MIRROR);")
 # full-size vehicle textures with surface relief and roughness, from the original models
 rep("async function loadModels() {", """const HD = {};

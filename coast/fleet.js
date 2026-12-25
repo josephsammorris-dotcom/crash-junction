@@ -71,10 +71,15 @@ function fleetSync(cx, cz) {
 }
 // Vehicles that leave the road undamaged are kept and sent round again (resprayed if need be): building one from scratch mid-drive costs a visible hitch
 const YARD = new Map(); let yardN = 0;
-const yardKey = (type, t, colour) => (type === 'car' || type === 'pickup' ? t.label : t.label + colour);
-function park(built) { const Y = built && built.group.userData.yard; if (!Y || yardN > 70 || built.parts.touched) return false; const L = YARD.get(Y.key) || YARD.set(Y.key, []).get(Y.key); for (const b of [built, built.trailer]) if (b) { scene.remove(b.group); b.group.visible = false; if (b.parts.tailMat) b.parts.tailMat.emissiveIntensity = TAIL_DIM; } L.push(Y.built); yardN++; return true; }
+const yardKey = (type, t, colour) => (type === 'car' || type === 'pickup' || MODELS.hauler_tractor ? t.label : t.label + colour);
+function park(built) { const Y = built && built.group.userData.yard; if (!Y || yardN > 150 || built.parts.touched) return false; const L = YARD.get(Y.key) || YARD.set(Y.key, []).get(Y.key); for (const b of [built, built.trailer]) if (b) { scene.remove(b.group); b.group.visible = false; if (b.parts.tailMat) b.parts.tailMat.emissiveIntensity = TAIL_DIM; } L.push(Y.built); yardN++; return true; }
 function unpark(type, t, colour) {
   const L = YARD.get(yardKey(type, t, colour)); if (!L || !L.length) return null; const b = L.pop(); yardN--; const Y = b.group.userData.yard; scene.add(b.group); if (b.trailer) scene.add(b.trailer.group);
-  if (Y.colour !== colour) { const old = b.parts.cj || cjOf(b.inner); if (old) { const nm = modelMat(old.M, colour); b.inner.traverse((o) => { if (o.isMesh && o.material.userData && o.material.userData.cj) o.material = nm; }); b.parts.cj = nm.userData.cj; } Y.colour = colour; b.shardMat.color.set(colour); }
+  if (Y.colour !== colour) { respray(b, colour); b.shardMat.color.set(type === 'bus' ? '#f0a400' : colour); if (b.trailer) respray(b.trailer, trailerColour(colour, type)); Y.colour = colour; }
   return b;
+}
+function respray(b, colour) { const old = b.parts.cj || cjOf(b.inner); if (!old) return; const nm = modelMat(old.M, colour); b.inner.traverse((o) => { if (o.isMesh && o.material.userData && o.material.userData.cj) o.material = nm; }); b.parts.cj = nm.userData.cj; }
+async function stockYard() { // a few spares of everything, built while the loading screen is still up
+  const want = [...CAR_T.map((t) => ['car', t, 11]), ['pickup', null, 12], ['van', null, 11], ['bus', null, 7], ['lorry', null, 9], ['tanker', null, 8]]; let n = 0;
+  for (const [type, t, k] of want) for (let i = 0; i < k; i++) { YARD.fresh = true; const b = buildVehicle(type, '#8a1f1f', false, t); YARD.fresh = false; park(b); if (++n % 4 === 0) await loadStage('Building traffic…'); }
 }

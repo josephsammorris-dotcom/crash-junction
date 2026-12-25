@@ -25,6 +25,7 @@ const PHOTO_GLSL = `uniform highp sampler2DArray uPhC, uPhD; uniform float uPhot
   vec3 phN(vec3 N, vec3 n){ vec3 e0 = dFdx(-vViewPosition), e1 = dFdy(-vViewPosition), p1 = cross(e1, N), p0 = cross(N, e0), T = p1 * phx.x + p0 * phy.x, B = p1 * phx.y + p0 * phy.y; float d = max(dot(T, T), dot(B, B)); return d > 0.0 ? normalize(N + (T * n.x + B * n.y) * inversesqrt(d) * n.z) : N; }`;
 const BUMP_GLSL = 'vec3 bumpN(vec3 n, float h, float k){ vec3 sx = dFdx(-vViewPosition), sy = dFdy(-vViewPosition), r1 = cross(sy, n), r2 = cross(n, sx); float det = dot(sx, r1); vec3 g = sign(det) * (dFdx(h) * r1 + dFdy(h) * r2); return normalize(abs(det) * n - k * g); }';
 /* ------------------------------------------------------------------ the street: sun-bleached tarmac, worn paint, stone pavements, and the wave mosaic along the harbour */
+const ROADP = (g) => !PHONE ? g : g.replace(/ph([cd])\(0\.0, ([^;]*?), ([0-9.]+)\)/g, (m, k, uv, d) => `texture(uPh${k.toUpperCase()}, vec3((${uv}) * vec2(1.0, -1.0) / ${d}, 0.0)).rgb`); // hand-given slopes run at a fraction of the speed on phone chips
 function groundMat(kind) {
   const m = new THREE.MeshStandardMaterial({ map: asphaltMap, normalMap: asphaltNormal, roughness: 0.85, metalness: 0 });
   m.onBeforeCompile = (sh) => {
@@ -36,8 +37,8 @@ function groundMat(kind) {
       float bx(float x, float a, float b){ float f = min(fwidth(x) + 1e-4, g_fw * 1.2); return smoothstep(a - f, a + f * 0.3, x) * (1.0 - smoothstep(b - f * 0.3, b + f, x)); }
       void main() {`)
       .replace('#include <map_fragment>', `
-      vec2 p = vGW.xz; phx = dFdx(p); phy = dFdy(p); g_ph = vec3(0.0); { vec2 pw = fwidth(p); g_fw = max(pw.x, pw.y) + 1e-4; } float dist = length(vViewPosition); vec3 tx = texture2D(map, vMapUv).rgb, tx2 = texture2D(map, p.yx * 0.057 + 0.3).rgb, alb; if (dist < 45.0) { float nk = 1.0 - smoothstep(12.0, 45.0, dist); vec3 t3 = texture2D(map, p * 0.83 + 0.17).rgb, t4 = texture2D(map, p.yx * 2.6).rgb; tx *= mix(vec3(1.0), (0.45 + t3 * 1.3) * (0.62 + t4 * 0.9), nk); } float big = nz_f(p * 0.09); g_h = 0.0; g_nk = 0.55; vec2 rc = routeC(p);
-      ${kind === 'road' ? `
+      vec2 p = vGW.xz; phx = dFdx(p); phy = dFdy(p); g_ph = vec3(0.0); { vec2 pw = fwidth(p); g_fw = max(pw.x, pw.y) + 1e-4; } float dist = length(vViewPosition); vec3 tx = texture2D(map, vMapUv).rgb, tx2 = texture2D(map, p.yx * 0.057 + 0.3).rgb, alb; if (dist < 45.0${PHONE ? ' && uPhoto < 0.5' : ''}) { float nk = 1.0 - smoothstep(12.0, 45.0, dist); vec3 t3 = texture2D(map, p * 0.83 + 0.17).rgb, t4 = texture2D(map, p.yx * 2.6).rgb; tx *= mix(vec3(1.0), (0.45 + t3 * 1.3) * (0.62 + t4 * 0.9), nk); } float big = nz_f(p * 0.09); g_h = 0.0; g_nk = 0.55; vec2 rc = routeC(p);
+      ${kind === 'road' ? ROADP(`
       float aE = abs(p.y), aN = abs(rc.x); bool eRoad = aE < RH && aN > RH, box = aE <= RH && aN <= RH; float lat = eRoad ? p.y : rc.x, along = eRoad ? p.x : rc.y, al = abs(lat), ax = abs(along), beyond = box ? 0.0 : ax - RH, trk = 0.0;
       for (int i = 0; i < 2; i++) { float c = ${LANE.toFixed(2)} + (i == 0 ? -0.78 : 0.78); trk += exp(-pow((al - c) / 0.34, 2.0)); }
       alb = vec3(0.225, 0.215, 0.205) * (0.55 + tx.g * 0.95) * (0.72 + 0.62 * big) * mix(0.85, 1.1, tx2.g * 1.7);
@@ -50,7 +51,7 @@ function groundMat(kind) {
       alb = mix(alb, vec3(0.74, 0.72, 0.67), whi);
       float bays = eRoad || along > 0.0 ? ln(al, 7.35, 0.04) * step(0.0, 1.0) * smoothstep(14.0, 14.4, beyond) + bx(al, 7.35, 9.6) * ln((fract(along / 5.6) - 0.5) * 5.6, 0.0, 0.045) * smoothstep(14.0, 14.4, beyond) : 0.0; alb = mix(alb, vec3(0.22, 0.42, 0.62), clamp(bays, 0.0, 1.0) * wear);
       if (!box) { float mc = 31.0, mi = floor(along / mc); vec2 mh = vec2(al - 2.85 + 1.5 * step(0.5, nz_h(vec2(mi, 2.0))), (fract(along / mc) - 0.5) * mc); float mr = length(mh), metal = 1.0 - smoothstep(0.36, 0.38, mr); alb *= 1.0 - 0.6 * (1.0 - smoothstep(0.03, 0.06, abs(mr - 0.4))); alb = mix(alb, vec3(0.12) * (0.6 + 0.8 * step(0.5, fract(mh.x * 9.0)) * step(0.5, fract(mh.y * 9.0))), metal); }
-      g_rough = mix(0.86, 0.6, trk * 0.5 + oil * 0.4) - 0.12 * whi;` : `
+      g_rough = mix(0.86, 0.6, trk * 0.5 + oil * 0.4) - 0.12 * whi;`) : `
       float edge = min(abs(p.y) > 9.0 ? abs(p.y) : 99.0, abs(rc.x) > 9.0 ? abs(rc.x) : 99.0), kerb = 1.0 - smoothstep(10.12, 10.18, edge); float near = 1.0 - smoothstep(14.0, 60.0, dist);
       bool prom = p.y < -9.0 && p.y > -22.0 && p.x < -9.0;
       if (prom) { float wv = sin(p.x * 0.9) * 0.55 + sin(p.x * 0.31) * 0.2, q = fract((p.y + wv) / 1.9); float f = fwidth((p.y + wv) / 1.9); float dk = smoothstep(0.5 - f, 0.5 + f, abs(q - 0.5) * 2.0); vec2 c = p * 11.0, cf = abs(fract(c) - 0.5); float jn = max(smoothstep(0.38, 0.5, cf.x), smoothstep(0.38, 0.5, cf.y)) * near; alb = mix(vec3(0.62, 0.57, 0.48), vec3(0.075, 0.08, 0.09), dk) * (0.8 + 0.35 * nz_h(floor(c)) * near + 0.17 * (1.0 - near)) * (1.0 - 0.45 * jn); g_h = -jn * 0.006; } // calçada waves
@@ -63,7 +64,7 @@ function groundMat(kind) {
   m.customProgramCacheKey = () => 'cground-' + kind; return m;
 }
 const roadMatN = groundMat('road'), walkMat = groundMat('walk'); walkMat.side = THREE.DoubleSide;
-function groundMesh(geo, mat) { const m = new THREE.Mesh(geo, mat); m.layers.set(LAY.GROUND); m.layers.enable(LAY.PROBE); m.receiveShadow = true; m.matrixAutoUpdate = false; scene.add(m); return m; }
+function groundMesh(geo, mat) { const m = new THREE.Mesh(geo, mat); m.layers.set(LAY.GROUND); m.layers.enable(LAY.PROBE); m.receiveShadow = true; m.matrixAutoUpdate = false; m.renderOrder = mat === walkMat ? 1 : mat === roadMatN ? 2 : 4; scene.add(m); return m; } // biggest and furthest last: whatever already covers them then costs nothing
 const toStatic = (o) => { o.traverse((q) => { if (q.isMesh) { q.layers.enable(LAY.STATIC); q.layers.enable(LAY.PROBE); q.castShadow = false; q.receiveShadow = true; } }); return o; };
 {
   const F = 740, K = ROAD_HALF + 0.12, KH = 0.12, W = -COAST.x - 0.1;
@@ -293,7 +294,7 @@ const lampPosts = [], boats = [], breakables = [];
   for (let i = 0; i < 5200; i++) { const x = -40 + r() * 330, z = -380 + r() * 420, g = roadGap(x, z); if (g < 40 || inSea(x, z) || !free(x, z, x, z, 1.4) || r() > vn(x * 0.03 + 11, z * 0.03) * 1.5 - 0.2) continue; const t = r(); plant(t < 0.05 ? 'cypress' : t < 0.1 ? 'pine' : 'bush', x, landH(x, z) - 0.15, z, 0.7 + r() * r() * 1.8); }
   for (let i = 0; i < 900; i++) { const x = -640 + r() * 336, z = -560 + r() * 250; if (z > headEdge(x) - 3) continue; const t = r(); plant(t < 0.1 ? 'pine' : t < 0.15 ? 'cypress' : 'bush', x, headH(x, z) - 0.2, z, 0.9 + r() * 1.2); }
   for (const k in planted) { const thin = PHONE ? { bush: 2.9, olive: 2.9, cypress: 2, pine: 1.8 }[k] || 1 : 1, L2 = thin > 1 ? planted[k].filter((p, i) => roadGap(p[0], p[2]) < 34 || i % 10 < 10 / thin) : planted[k], T2 = TREES[k]; if (!L2.length) continue; const cells = new Map(); for (const p of L2) { const c = Math.floor((p[0] + 2000) / 260) + ',' + Math.floor((p[2] + 2000) / 260); if (!cells.has(c)) cells.set(c, []); cells.get(c).push(p); }
-    for (const list of cells.values()) for (const part of ['leaf', 'wood']) { if (!T2[part]) continue; const im = new THREE.InstancedMesh(T2[part], part === 'leaf' ? leafMat : barkMat, list.length), col = new THREE.Color(); list.forEach(([x, y, z, s, tint], i) => { const q = vn(x * 3.1, z * 3.1); d3.position.set(x, y, z); d3.rotation.set(0, q * 40, 0); d3.scale.setScalar(s); d3.updateMatrix(); im.setMatrixAt(i, d3.matrix); im.setColorAt(i, col.setScalar((0.8 + q * 0.45) * tint)); }); d3.scale.setScalar(1); im.computeBoundingSphere(); toStatic(im); im.userData.scrub = k === 'bush' || k === 'bloom' || k === 'olive'; scene.add(im); } }
+    for (const list of cells.values()) for (const part of ['leaf', 'wood']) { if (!T2[part]) continue; const im = new THREE.InstancedMesh(T2[part], part === 'leaf' ? leafMat : barkMat, list.length), col = new THREE.Color(); list.forEach(([x, y, z, s, tint], i) => { const q = vn(x * 3.1, z * 3.1); d3.position.set(x, y, z); d3.rotation.set(0, q * 40, 0); d3.scale.setScalar(s); d3.updateMatrix(); im.setMatrixAt(i, d3.matrix); im.setColorAt(i, col.setScalar((0.8 + q * 0.45) * tint)); }); d3.scale.setScalar(1); im.computeBoundingSphere(); toStatic(im); im.renderOrder = 0.5; im.userData.scrub = k === 'bush' || k === 'bloom' || k === 'olive'; scene.add(im); } }
 }
 
 /* ------------------------------------------------------------------ hills, headland and far mountains */
@@ -314,7 +315,7 @@ landMat.onBeforeCompile = (sh) => {
     .replace('#include <normal_fragment_maps>', 'if (l_ph.z > 0.0) normal = phN(normal, l_ph); else if (nearK > 0.0) { float steep = fwidth(l_h) / max(length(fwidth(vGW)), 1e-4); vec3 bn = bumpN(normal, l_h, 0.55 / (1.0 + steep * 1.2)); normal = normalize(mix(normal, bn, clamp(1.6 - fwidth(l_h) * 5.0, 0.0, 1.0))); }');
 };
 landMat.customProgramCacheKey = () => 'land'; landMat.side = THREE.DoubleSide;
-const landMesh = (g) => { g.computeVertexNormals(); { const n = g.attributes.normal; for (let i = 0; i < n.count; i++) if (!(Math.hypot(n.getX(i), n.getY(i), n.getZ(i)) > 0.5)) n.setXYZ(i, 0, 1, 0); } const m = new THREE.Mesh(g, landMat); m.receiveShadow = true; m.matrixAutoUpdate = false; m.layers.enable(LAY.PROBE); m.layers.enable(LAY.STATIC); scene.add(m); return m; };
+const landMesh = (g) => { g.computeVertexNormals(); { const n = g.attributes.normal; for (let i = 0; i < n.count; i++) if (!(Math.hypot(n.getX(i), n.getY(i), n.getZ(i)) > 0.5)) n.setXYZ(i, 0, 1, 0); } const m = new THREE.Mesh(g, landMat); m.receiveShadow = true; m.matrixAutoUpdate = false; m.layers.enable(LAY.PROBE); m.layers.enable(LAY.STATIC); m.renderOrder = 3; scene.add(m); return m; };
 {
   const grid = (x0, x1, z0, z1, st, h, skip) => { const nx = Math.round((x1 - x0) / st), nz = Math.round((z1 - z0) / st), p = [], ix = []; for (let j = 0; j <= nz; j++) for (let i = 0; i <= nx; i++) { const x = x0 + (x1 - x0) * i / nx, z = z0 + (z1 - z0) * j / nz; p.push(x, h(x, z), z); } for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) { const a = j * (nx + 1) + i, x = x0 + (x1 - x0) * (i + 0.5) / nx, z = z0 + (z1 - z0) * (j + 0.5) / nz; if (skip && skip(x, z)) continue; ix.push(a, a + nx + 1, a + 1, a + 1, a + nx + 1, a + nx + 2); } const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setIndex(ix); return landMesh(g); };
   const wet4 = (x, z) => inSea(x - 4.5, z) || inSea(x + 4.5, z) || inSea(x, z - 4.5) || inSea(x, z + 4.5), skip = (x, z) => roadGap(x, z) < 17 || inSea(x, z) || (roadGap(x, z) < 30 && wet4(x, z)) || (x < COAST.x && z < COAST.z && z > COAST.zN) || (x < -300 && z < COAST.z);
@@ -330,7 +331,7 @@ const landMesh = (g) => { g.computeVertexNormals(); { const n = g.attributes.nor
 const seaMat = new THREE.MeshStandardMaterial({ color: '#0b4a55', roughness: 0.08, metalness: 0 }); seaMat.defines = { ...seaMat.defines, WET_MIRROR: '' };
 seaMat.onBeforeCompile = (sh) => {
   sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\n varying vec3 vGW;').replace('#include <begin_vertex>', '#include <begin_vertex>\n vGW = (modelMatrix * vec4(position, 1.0)).xyz;');
-  sh.fragmentShader = sh.fragmentShader.replace('void main() {', `varying vec3 vGW; uniform float uWT; ${NOISE_GLSL} ${MIRROR_GLSL} float s_r; vec3 s_n;
+  sh.fragmentShader = sh.fragmentShader.replace('void main() {', `varying vec3 vGW; uniform float uWT; ${NOISE_HQ} ${MIRROR_GLSL} float s_r; vec3 s_n;
     float swell(vec2 p, float t){ return nz_n(p * 0.09 + vec2(t * 0.09, t * 0.03)) * 1.3 + nz_n(p * vec2(0.27, 0.36) + vec2(t * 0.22, -t * 0.09)) * 0.62 + nz_n(p * vec2(0.95, 1.3) - vec2(t * 0.4, t * 0.28)) * 0.2 + nz_n(p * 3.1 + vec2(t * 0.9, -t * 0.7)) * 0.055; }
     void main() {`).replace('#include <map_fragment>', `{ vec2 p = vGW.xz; float dist = length(vViewPosition), t = uWT, e = 0.12 + dist * 0.004, bay = smoothstep(-330.0, -180.0, p.x), k = mix(1.0, 0.42, bay);
       float h = swell(p, t), hx = swell(p + vec2(e, 0.0), t), hz = swell(p + vec2(0.0, e), t); vec2 g = vec2(hx - h, hz - h) / e * k; g *= 0.62; s_n = normalize(vec3(-g.x, 1.0, -g.y)); s_r = mix(0.045, 0.24, smoothstep(15.0, 420.0, dist));
@@ -375,7 +376,7 @@ const gulls = (() => { const g = new THREE.BufferGeometry(); g.setAttribute('pos
 /* ------------------------------------------------------------------ the coast in motion */
 function cityLook(i) { const L = LOOKS[i], k = L.night; CITYU.uCityK.value = k; CITYL.uLampC.value.setRGB(1, 0.72, 0.42); for (const l of staticLights) if (l.lamp !== undefined) { l.r = 120 * k; l.g = 80 * k; l.b = 44 * k; l.on = k > 0.05 ? 1 : 0; } }
 const geysers = [], heli = { k: 0, a: 0, g: new THREE.Group() }; let boatT = 0;
-function updateBeam() { beam.intensity = 0; }
+beam.visible = false; function updateBeam() { beam.intensity = 0; }
 function updateCity(dt) {
   boatT += dt; const d = gulls.d; for (const b of boats) { b.list.forEach(([x, z, yaw, s], i) => { const p = x * 0.7 + z * 0.4; d.position.set(x, SEA + 0.05 + Math.sin(boatT * 0.9 + p) * 0.07, z); d.rotation.set(Math.sin(boatT * 0.7 + p) * 0.012, yaw + Math.sin(boatT * 0.21 + p) * 0.02, Math.sin(boatT * 0.95 + p * 1.7) * 0.03); d.scale.setScalar(s); d.updateMatrix(); b.im.setMatrixAt(i, d.matrix); }); b.im.instanceMatrix.needsUpdate = true; }
   gulls.b.forEach((g, i) => { g.a += g.w * dt; d.position.set(g.cx + Math.cos(g.a) * g.R, g.y + Math.sin(g.a * 2.3) * 1.6, g.cz + Math.sin(g.a) * g.R); d.rotation.set(0, -g.a + (g.w > 0 ? 0 : Math.PI), g.w > 0 ? 0.35 : -0.35); d.scale.setScalar(g.s); d.updateMatrix(); gulls.im.setMatrixAt(i, d.matrix); }); gulls.im.instanceMatrix.needsUpdate = true;

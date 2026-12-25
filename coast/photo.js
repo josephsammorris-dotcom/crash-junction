@@ -1,6 +1,5 @@
 /* ------------------------------------------------------------------ photographed surfaces, eight to a stack (CC0, polyhaven.com) */
 const PHOTO = { uPhC: { value: null }, uPhD: { value: null }, uPhoto: { value: 0 } };
-const PHONE = window.matchMedia && matchMedia('(pointer: coarse)').matches;
 function photoStack(size, images, srgb) { // sent to the graphics card straight from the decoded pictures, without a copy in memory
   const gl = renderer.getContext(), n = 8, T = gl.TEXTURE_2D_ARRAY, tx = gl.createTexture(), t = new THREE.DataArrayTexture(null, size, size, n), an = gl.getExtension('EXT_texture_filter_anisotropic');
   renderer.state.activeTexture(gl.TEXTURE0); renderer.state.bindTexture(T, tx); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4); gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
