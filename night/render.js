@@ -293,14 +293,15 @@ const DEPTH_GLSL = `uniform highp sampler2D tDepth; uniform mat4 uIVP; uniform v
 // Ambient occlusion from the depth buffer (half resolution)
 const aoMat = fsPass({ ...CAMU, uPx: { value: new THREE.Vector2() } }, `${DEPTH_GLSL} uniform vec2 uPx; varying vec2 vUv;
   void main(){
-    vec3 p = viewP(vUv); if (-p.z > 150.0) { gl_FragColor = vec4(1.0); return; }
-    vec3 r = viewP(vUv + vec2(uPx.x, 0.0)), l = viewP(vUv - vec2(uPx.x, 0.0)), t = viewP(vUv + vec2(0.0, uPx.y)), b = viewP(vUv - vec2(0.0, uPx.y));
+    vec2 U = vUv + uPx * 0.5; // a half-size pixel's centre falls between four full-size ones: step onto one of them, or rounding draws faint lines
+    vec3 p = viewP(U); if (-p.z > 150.0) { gl_FragColor = vec4(1.0); return; }
+    vec3 r = viewP(U + vec2(uPx.x, 0.0)), l = viewP(U - vec2(uPx.x, 0.0)), t = viewP(U + vec2(0.0, uPx.y)), b = viewP(U - vec2(0.0, uPx.y));
     vec3 dx = abs(r.z - p.z) < abs(p.z - l.z) ? r - p : p - l, dy = abs(t.z - p.z) < abs(p.z - b.z) ? t - p : p - b, n = normalize(cross(dx, dy));
     float R = 1.15, rs = min(0.16, R / (-p.z * uProj.y * 2.0)), j = ign(gl_FragCoord.xy + 5.588 * mod(uFr, 8.0)), occ = 0.0;
     for (int i = 0; i < 4; i++) {
       float a = (float(i) + j) * 1.5708; vec2 dir = vec2(cos(a) * uProj.y / uProj.x, sin(a)); float h = 0.05;
       for (int k = 0; k < 4; k++) {
-        vec2 u = vUv + dir * rs * (float(k) + 0.4 + 0.6 * fract(j * 7.3 + float(i) * 0.37)) / 4.0; vec3 v = viewP(u) - p; float d2 = dot(v, v), c = dot(v, n) * inversesqrt(d2 + 1e-5);
+        vec2 u = U + dir * rs * (float(k) + 0.4 + 0.6 * fract(j * 7.3 + float(i) * 0.37)) / 4.0; vec3 v = viewP(u) - p; float d2 = dot(v, v), c = dot(v, n) * inversesqrt(d2 + 1e-5);
         h = max(h, c * (1.0 - smoothstep(R * R * 0.3, R * R * 1.6, d2)));
       }
       occ += h - 0.05;

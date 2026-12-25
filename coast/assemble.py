@@ -1,0 +1,137 @@
+"""Builds coast.html: the same game, engine and effects as night.html, with the Riviera world (world.js) and daylight."""
+import re, pathlib
+C = pathlib.Path(__file__).resolve().parent; N = C.parent / 'night'
+SRC = {n: (N / n).read_text() for n in ['render.js', 'city.js', 'fx1.js', 'fx2.js', 'ui.css']}
+def ed(n, a, b, k=1):
+    assert SRC[n].count(a) == k, (n, SRC[n].count(a), a[:110]); SRC[n] = SRC[n].replace(a, b)
+def edcut(n, a, b, new):
+    s = SRC[n]; i = s.index(a); j = s.index(b, i + 1); SRC[n] = s[:i] + new + s[j:]
+# the world, with shared pieces lifted from the city
+city = SRC['city.js']; w = (C / 'world.js').read_text()
+def lift(m):
+    a, b = m.group(1).split('||'); i = city.index(a); return city[i:city.index(b, i + 1)]
+SRC['city.js'] = re.sub(r'^//@city (.*)$', lift, w, flags=re.M) + "\nconst train = null;\n"
+r = 'render.js'
+ed(r, "const LAY = { WORLD: 0, GROUND: 1, PROBE: 2, FX: 3 };", "const LAY = { WORLD: 0, GROUND: 1, PROBE: 2, FX: 3, STATIC: 4 }, SEA = -2.7; // STATIC: what the baked sun shadows are drawn from")
+# --- sky and haze
+ed(r, "uBoltDir: { value: new THREE.Vector3(0.4, 0.3, 0.86) }, uFogD: { value: 0.0046 },", "uBoltDir: { value: new THREE.Vector3(0.4, 0.3, 0.86) }, uFogD: { value: 0.0009 }, uSunD: { value: new THREE.Vector3(-0.9, 0.3, 0.2) }, uSunC: { value: new THREE.Color(3, 2.5, 2) }, uDisc: { value: 0 }, uCloud: { value: 0.4 },")
+edcut(r, "  // the glow of the city on the air", "const HAZE =", """  uniform vec3 uSunD, uSunC;
+  // the air in a given direction: pale at the horizon, deep overhead, warm and bright towards the sun. The sky dome and the distance haze share it
+  vec3 cityHaze(vec3 d){
+    float up = clamp(d.y, 0.0, 1.0), mu = max(dot(d, uSunD), 0.0); vec3 c = mix(uHazeLo, uHazeHi, 1.0 - exp(-up * 3.4));
+    return c + uGlow * (0.42 * pow(mu, 2.5) * exp(-up * 2.2) + 0.75 * pow(mu, 12.0) + 1.5 * pow(mu, 70.0));
+  }`;
+""")
+ed(r, "uFogD * (0.55 + 0.45 * exp(-max(0.0, cameraPosition.y + vFogW.y * 0.5) * 0.03))", "uFogD * (0.6 + 0.4 * exp(-max(0.0, cameraPosition.y + vFogW.y * 0.5) * 0.02))")
+edcut(r, "      vec2 p = d.xz / (up + 0.13)", "      gl_FragColor = vec4(c, 1.0);\n    }`,\n});", """      // fair-weather cloud, shaded by how much of itself lies between it and the sun; high streaks above
+      vec2 p = d.xz / (up + 0.10) * 0.9 + vec2(uWT * 0.004, uWT * 0.0025), sd = normalize(uSunD.xz) * 0.16; float n1 = nz_f(p * 1.15 + nz_f(p * 2.6) * 0.55), n2 = nz_f((p + sd) * 1.15 + nz_f((p + sd) * 2.6) * 0.55), th = 0.66 - uCloud * 0.26, cl = smoothstep(th, th + 0.17, n1), thick = smoothstep(th, th + 0.42, n2), mu = max(dot(d, uSunD), 0.0);
+      vec3 lit = uSunC * (0.36 * exp(-thick * 2.3) + 0.5 * pow(mu, 10.0) * (1.0 - cl * 0.6)) + uHazeHi * 0.65 + uHazeLo * 0.28; c = mix(c, lit, cl * smoothstep(0.015, 0.16, up) * 0.93);
+      vec2 q = d.xz / (up + 0.3) * 1.4; float ci = smoothstep(0.52, 0.85, nz_f(vec2(q.x * 0.8 + q.y * 0.5, q.y * 3.6 - q.x * 1.4) + nz_f(q * 2.0))); c += uSunC * 0.07 * ci * (1.0 - cl) * smoothstep(0.08, 0.4, up);
+      float ds = dot(d, uSunD); c += uSunC * (1.0 - cl * 0.9) * uDisc * (smoothstep(0.99985, 0.99996, ds) * 26.0 + smoothstep(0.998, 1.0, ds) * 0.7);
+""")
+ed(r, "varying vec3 vD; uniform float uWT; ${NOISE_GLSL}", "varying vec3 vD; uniform float uWT, uDisc, uCloud; ${NOISE_GLSL}")
+ed(r, "uFogD: SKY.uFogD, uWT: WET.uWT, uRain: WET.uRain, uRefl", "uFogD: SKY.uFogD, uSunD: SKY.uSunD, uSunC: SKY.uSunC, uDisc: SKY.uDisc, uCloud: SKY.uCloud, ...SHU, uWT: WET.uWT, uRain: WET.uRain, uRefl")
+ed(r, "cityHaze(vFogW / max(fl, 1e-3)), fogFactor); }", "cityHaze(vFogW / max(fl, 1e-3)), fogFactor); float ok = dot(gl_FragColor.rgb, vec3(1.0)); if (!(ok >= 0.0 && ok < 3000.0)) gl_FragColor.rgb = vec3(0.0); } // one bad pixel would spread through every reflection and blur")
+# --- baked sun shadows for everything that doesn't move: one fine map round the junction, one for the whole coast
+ed(r, "/* ------------------------------------------------------------------ every lit material gets", """/* ------------------------------------------------------------------ sun shadows of the town, hills and trees, drawn once per time of day */
+const smRT = (n) => { const t = new THREE.WebGLRenderTarget(n, n, { depthBuffer: true, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter }); t.depthTexture = new THREE.DepthTexture(n, n, THREE.UnsignedIntType); t.depthTexture.compareFunction = THREE.LessEqualCompare; t.depthTexture.minFilter = t.depthTexture.magFilter = THREE.LinearFilter; return t; };
+const SM = { none: smRT(4), maps: null, cam: new THREE.OrthographicCamera() }; { const o = renderer.getRenderTarget(); renderer.setRenderTarget(SM.none); renderer.clear(); renderer.setRenderTarget(o); }
+const SHU = { uSM0: { value: SM.none.depthTexture }, uSM1: { value: SM.none.depthTexture }, uSMM0: { value: new THREE.Matrix4() }, uSMM1: { value: new THREE.Matrix4() } };
+const SHADOW_GLSL = `
+  uniform highp sampler2DShadow uSM0, uSM1; uniform mat4 uSMM0, uSMM1;
+  float sm_far(vec3 wp){ vec3 c = (uSMM1 * vec4(wp, 1.0)).xyz; if (min(c.x, c.y) < 0.002 || max(c.x, c.y) > 0.998 || c.z > 1.0) return 1.0; return textureLod(uSM1, vec3(c.xy, c.z), 0.0); }
+  float sm_sun(vec3 wp, vec3 wn){ vec3 c = (uSMM0 * vec4(wp + wn * 0.12, 1.0)).xyz; float s = 0.0;
+    if (min(c.x, c.y) > 0.004 && max(c.x, c.y) < 0.996) { for (int i = 0; i < 9; i++) { vec2 o = vec2(float(i % 3) - 1.0, float(i / 3) - 1.0) * 1.15 / 4096.0; s += textureLod(uSM0, vec3(c.xy + o, c.z), 0.0); } return s / 9.0; }
+    c = (uSMM1 * vec4(wp + wn * 0.55, 1.0)).xyz; if (min(c.x, c.y) < 0.002 || max(c.x, c.y) > 0.998) return 1.0; for (int i = 0; i < 9; i++) { vec2 o = vec2(float(i % 3) - 1.0, float(i / 3) - 1.0) * 0.8 / 4096.0; s += textureLod(uSM1, vec3(c.xy + o, c.z), 0.0); } return s / 9.0; }`;
+function bakeSun() {
+  if (!SM.maps) SM.maps = [smRT(4096), smRT(4096)]; SHU.uSM0.value = SHU.uSM1.value = SM.none.depthTexture; const c = SM.cam, old = renderer.getRenderTarget(), su = renderer.shadowMap.needsUpdate, ro = WET.uReflOn.value; renderer.shadowMap.needsUpdate = false; WET.uReflOn.value = 0; c.layers.set(LAY.STATIC);
+  [[0, 6, 4, 92, 420], [-40, 10, -110, 400, 1300]].forEach(([x, y, z, half, far], i) => { c.left = -half; c.right = half; c.top = half; c.bottom = -half; c.near = 1; c.far = far; c.position.set(x, y, z).addScaledVector(SUN_DIR, far * 0.55); c.up.set(0, 1, 0); c.lookAt(x, y, z); c.updateProjectionMatrix(); c.updateMatrixWorld(true); renderer.setRenderTarget(SM.maps[i]); renderer.clear(); renderer.render(scene, c); SHU['uSMM' + i].value.set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5 - (i ? 0.0009 : 0.0004), 0, 0, 0, 1).multiply(c.projectionMatrix).multiply(c.matrixWorldInverse); });
+  renderer.setRenderTarget(old); renderer.shadowMap.needsUpdate = su; WET.uReflOn.value = ro; SHU.uSM0.value = SM.maps[0].depthTexture; SHU.uSM1.value = SM.maps[1].depthTexture;
+}
+
+/* ------------------------------------------------------------------ every lit material gets""")
+ed(r, "THREE.ShaderChunk.lights_pars_begin = LIGHTS_GLSL + '\\n'", "THREE.ShaderChunk.lights_pars_begin = LIGHTS_GLSL + SHADOW_GLSL + '\\n'")
+ed(r, "clSh = receiveShadow ? $1 : 1.0; directLight.color *= clSh;", "clSh = receiveShadow ? $1 : 1.0; clSh *= sm_sun(cameraPosition + geometryPosition * mat3(viewMatrix), normalize(vNormal) * mat3(viewMatrix) * faceDirection);\\n#ifdef LOCAL_SHADE\\n clSh *= f_shade;\\n#endif\\n directLight.color *= clSh;")
+ed(r, "irradiance *= mix(0.35, 1.0, clSh); iblIrradiance *= mix(0.3, 1.0, clSh);", "irradiance *= mix(0.86, 1.0, clSh); iblIrradiance *= mix(0.84, 1.0, clSh);")
+ed(r, "float clK = mix(0.3, 1.0, clSh);", "float clK = 1.0;")
+# --- sun, probe, sea mirror
+ed(r, "const SUN_DIR = new THREE.Vector3(0.22, 0.93, 0.3).normalize();", "const SUN_DIR = new THREE.Vector3(-0.9, 0.3, 0.2).normalize();")
+ed(r, "sun.shadow.bias = -0.0003; sun.shadow.normalBias = 0.04;", "sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.05;")
+ed(r, "  const old = renderer.getRenderTarget();\n  for (let i = 0; i < faces", "  const old = renderer.getRenderTarget(), ro = WET.uReflOn.value; WET.uReflOn.value = 0; SKY.uDisc.value = 0;\n  for (let i = 0; i < faces")
+ed(r, "  renderer.setRenderTarget(old); renderer.shadowMap.needsUpdate = su;\n  if (probe.face >= 6)", "  renderer.setRenderTarget(old); renderer.shadowMap.needsUpdate = su; WET.uReflOn.value = ro;\n  if (probe.face >= 6)")
+edcut(r, "function mirrorPlane() {", "function renderMirror() {", "function mirrorPlane() { mirror.n.set(0, 1, 0); mirror.p.set(camera.position.x, SEA, camera.position.z); }\nconst seaBox = new THREE.Box3(new THREE.Vector3(-2500, SEA - 1, -2500), new THREE.Vector3(-17, SEA + 1, 0)), _fr = new THREE.Frustum(), _frm = new THREE.Matrix4();\n")
+ed(r, "function renderMirror() {\n", "function renderMirror() {\n  _fr.setFromProjectionMatrix(_frm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)); if (!_fr.intersectsBox(seaBox)) return; // no water in shot\n")
+ed(r, "if (d2 > 75 * 75)", "if (d2 > 45 * 45)")
+ed(r, "  renderer.setRenderTarget(RT.main); renderer.clear();", "  SKY.uDisc.value = 1; renderer.setRenderTarget(RT.main); renderer.clear();")
+ed(r, "pn * min(dist * 0.32, 5.0)", "pn * min(dist * 0.22, 9.0)"); ed(r, "1.0 - smoothstep(0.35, 1.5, abs(off))", "1.0")
+# --- sun shafts through the air
+ed(r, "`${DEPTH_GLSL} ${LIGHTS_GLSL} ${NOISE_GLSL} uniform float uDens, uWT, uSteps; varying vec2 vUv;", "`${DEPTH_GLSL} ${LIGHTS_GLSL} ${SHADOW_GLSL} ${NOISE_GLSL} uniform vec3 uSunD, uSunC; uniform float uDens, uWT, uSteps; varying vec2 vUv;")
+ed(r, "      ivec2 c = lg_cell(p); if (c.x < 0) continue;\n      bool e = false;", "      acc += uSunC * (0.10 + 1.5 * pow(max(dot(dir, uSunD), 0.0), 6.0)) * sm_far(p) * step(p.x < -302.0 && abs(p.z + 360.0) < 12.0 ? 1.0 : 0.0, 0.5) * dn * dt;\n      ivec2 c = lg_cell(p); if (c.x < 0) continue;\n      bool e = false;")
+ed(r, "float D = min(z * len, 120.0)", "float D = min(z * len, 150.0)")
+# --- fire: broad, round-bottomed tongues that merge into a sheet
+ed('fx1.js', "float w = mix(0.42, 0.05, pow(h, 0.8)) * (0.6 + 0.8 * n)", "float w = mix(0.5, 0.04, pow(h, 0.75)) * (0.45 + 1.05 * n) * sqrt(clamp(h * 4.5, 0.0, 1.0))"); ed('fx1.js', "smoothstep(0.0, 0.18, h)", "smoothstep(0.02, 0.4, h)")
+ed('fx1.js', "vA = aAlpha * smoothstep(0.35, 1.6, vZ);", "vA = aAlpha * ${kind === 'smoke' ? 'smoothstep(1.2, 6.5, vZ)' : 'smoothstep(0.35, 1.6, vZ)'};"); ed('fx1.js', "tyre: { c: lin('#c3c8cf'), s0: 0.6, s1: 4.2, a: 0.34", "tyre: { c: lin('#ece8e0'), s0: 0.6, s1: 4.2, a: 0.24")
+# --- lens
+ed(r, "r *= smoothstep(0.35, 2.2, max(r.r, max(r.g, r.b)));", "r *= smoothstep(1.6, 5.0, max(r.r, max(r.g, r.b)));"); ed(r, "(1.0 - smoothstep(0.8, 3.0, l))", "(1.0 - 0.6 * smoothstep(2.0, 6.0, l))")
+ed(r, "uVig: { value: 0.34 }", "uVig: { value: 0.26 }"); ed(r, "uGrain: { value: 0.018 }", "uGrain: { value: 0.012 }")
+edcut(r, "/* ------------------------------------------------------------------ three nights, one per run */", "let lookIdx = -1;", """/* ------------------------------------------------------------------ three times of day, one per run */
+// el, az: the sun's height and bearing in degrees (270 = due west, out to sea)
+const LOOKS = [
+  { name: 'Golden hour', el: 18, az: 234, sunC: [1.0, 0.72, 0.42], sunI: 13.5, lo: [0.80, 0.67, 0.53], hi: [0.10, 0.27, 0.58], glow: [1.25, 0.68, 0.28], cloud: 0.42, fog: 0.00075, dens: 0.0011, hemi: '#a9c0e8', gnd: '#8a7358', hemiI: 0.35, exp: 0.9, tint: [1.045, 1.0, 0.95], shad: [0.95, 0.99, 1.07], sat: 1.12, night: 0.12, rain: 0, lens: 0 },
+  { name: 'High noon', el: 47, az: 216, sunC: [1.0, 0.93, 0.82], sunI: 14.5, lo: [0.62, 0.78, 0.92], hi: [0.085, 0.24, 0.62], glow: [0.55, 0.5, 0.42], cloud: 0.5, fog: 0.00075, dens: 0.0005, hemi: '#b4d0ff', gnd: '#9a8a70', hemiI: 0.4, exp: 0.74, tint: [1.01, 1.0, 0.99], shad: [0.94, 1.0, 1.06], sat: 1.14, night: 0, rain: 0, lens: 0 },
+  { name: 'Last light', el: 6, az: 238, sunC: [1.0, 0.44, 0.17], sunI: 8.5, lo: [0.72, 0.36, 0.25], hi: [0.075, 0.095, 0.25], glow: [1.5, 0.48, 0.13], cloud: 0.62, fog: 0.0013, dens: 0.0016, hemi: '#8f8fc8', gnd: '#6a4c48', hemiI: 0.4, exp: 1.18, tint: [1.05, 0.985, 0.97], shad: [0.93, 0.95, 1.13], sat: 1.14, night: 1, rain: 0, lens: 0 },
+];
+""")
+ed(r, "hemi.intensity = L.hemiI; sun.color.set(L.sun); sun.intensity = L.sunI; storm.sunI = L.sunI;", """hemi.intensity = L.hemiI; sun.color.setRGB(...L.sunC); sun.intensity = L.sunI; storm.sunI = L.sunI; { const e = L.el * Math.PI / 180, a = L.az * Math.PI / 180; SUN_DIR.set(Math.sin(a) * Math.cos(e), Math.sin(e), -Math.cos(a) * Math.cos(e)); SUN_OFFSET.copy(SUN_DIR).multiplyScalar(120); }
+  SKY.uSunD.value.copy(SUN_DIR); SKY.uSunC.value.setRGB(...L.sunC).multiplyScalar(L.sunI / Math.PI); SKY.uCloud.value = L.cloud; NK = Math.max(0.2, L.night);""")
+ed(r, "  storm.on = L.bolt;", "  storm.on = 0;"); ed(r, "if (cityReady) { cityLook(i); buildEnv(); }", "if (cityReady) { cityLook(i); bakeSun(); buildEnv(); }")
+ed(r, "let lookIdx = -1;", "let lookIdx = -1, NK = 0.2; // NK: how much vehicle lamps show up against the daylight")
+# --- particles
+ed('fx1.js', "vec3 amb = cityHaze(vec3(0.0, 0.35, 0.94)) * 1.5 + vec3(0.02), dir = vec3(0.0, 0.02, 0.0), L;", "vec3 amb = cityHaze(vec3(0.0, 0.35, 0.94)) * 0.9 + uSunC * 0.42, dir = uSunD * 4.0, L;")
+ed('fx1.js', "vL = amb * 2.2 / (2.2 + dot(amb, vec3(0.3, 0.5, 0.2)));", "vL = amb * 5.0 / (5.0 + dot(amb, vec3(0.3, 0.5, 0.2)));")
+ed('fx1.js', "body * vA * softK(vZ, 0.5) * (1.0 - vF * 0.4) * (vS > 2.6 ? 0.85 : 1.0)", "body * vA * softK(vZ, 0.5) * (1.0 - vF * 0.4) * (vS > 2.6 ? 1.9 : 2.2)")
+ed('fx1.js', "black: { c: lin('#4b4745'), s0: 1.0, s1: 6.8, a: 0.42", "black: { c: lin('#37322e'), s0: 1.0, s1: 7.4, a: 0.6"); ed('fx1.js', "dust: { c: lin('#a9adb4')", "dust: { c: lin('#b9a88c')")
+ed('fx2.js', "spray = realClock - sprayT > 0.05;", "spray = false;"); ed('fx2.js', "mk(9000, rainMat,", "mk(1, rainMat,"); ed('fx2.js', "mk(1600, splashMat,", "mk(1, splashMat,")
+ed('fx2.js', "k = (broke > 1.1 ? 0 : 1) * flick;", "k = (broke > 1.1 ? 0 : 1) * flick * NK;"); ed('fx2.js', "const k = (br ? 1 : 0.3) * flick,", "const k = (br ? 1 : 0.3) * flick * Math.max(0.45, NK),")
+ed('fx2.js', "opacity: 0.8, depthWrite", "opacity: 0.62, depthWrite")
+# --- interface
+SRC['ui.css'] = SRC['ui.css'].replace('</style>', """
+/* ---- Riviera: sea-blue ink and sunlit yellow */
+:root { --panel-solid: rgba(8, 34, 48, 0.88); --yellow: #FFD25E; --ink-dim: #B9D0D8; } body { background: #0c2f40; }
+.logo-type em { color: #FFD25E; -webkit-text-stroke: 0; text-shadow: 0 10px 60px rgba(0,30,45,.45); animation: none; } .logo-type { text-shadow: 0 4px 40px rgba(0,30,45,.5); }
+.splash { background: linear-gradient(180deg, #0b3a52, #0f5a6b 58%, #e0935a 58.2%, #f3c98a); } .title-ov { background: linear-gradient(90deg, rgba(4,26,38,.5), rgba(4,26,38,0) 50%, rgba(4,26,38,.35)); } .overlay:not(.title-ov) { background: linear-gradient(180deg, rgba(4,26,38,.15), rgba(4,26,38,.5)); }
+.score-row.total .v { text-shadow: 0 1px 3px rgba(0,0,0,.8), 0 0 24px rgba(0,20,30,.6); } .tag, .logo .eyebrow { text-shadow: 0 1px 10px rgba(0,25,35,.8); } .flash { text-shadow: 0 0 30px rgba(255,80,30,.8); }
+</style>""")
+# --- run the shared build with those sources
+b = (N / 'assemble.py').read_text()
+def edb(a, x, k=1):
+    global b
+    assert b.count(a) == k, ('assemble', b.count(a), a[:110]); b = b.replace(a, x)
+edb("R = pathlib.Path(__file__).resolve().parent; s =", "s =")
+edb("f = lambda n: (R / n).read_text()", "f = lambda n: SRC[n]"); edb("(R.parent / 'night.html')", "(R.parent / 'coast.html')")
+i = b.index('rep("  beam.target.updateMatrixWorld();'); b = b[:i] + b[b.index('\n', i) + 1:]
+edb("function openAir(x, z) { return ", "function openAir(x, z) { return inSea(x, z) || ")
+i = b.index("const TITLE_SHOTS = ["); j = b.index("]; const titleCam", i)
+b = b[:i] + """const TITLE_SHOTS = [
+  { p0: [-58, 3.2, -46], p1: [-36, 4.4, -33], l0: [-6, 5, 18], l1: [6, 7.5, 24], T: 16 }, { p0: [-262, 14.2, -354.5], p1: [-205, 14.6, -355], l0: [-90, 7, -250], l1: [-60, 5, -200], T: 15 }, { p0: [-128, 1.5, 15.4], p1: [-96, 1.8, 14.8], l0: [-40, 4, 4], l1: [-10, 6, 6], T: 15 }, { p0: [-7.6, 13.6, -190], p1: [-5.5, 9.8, -140], l0: [6, 6, -10], l1: [12, 9, 20], T: 15 },
+""" + b[j:]
+edb("Downtown · Junction 1", "Porto Sereno · Junction 1"); edb("Crash Junction Midnight</title>", "Crash Junction Riviera</title>"); edb("Downtown junction at night, 3D scene", "Harbour-town junction on the coast, 3D scene")
+edb("Out of the tunnel, round the bend and down the hill into a packed downtown junction. You have 10 seconds of boost to time your arrival.", "Out of the cliff tunnel, round the bay and down the hill to a packed harbour crossroads. You have 10 seconds of boost to time your arrival.")
+edb("cjn-gfx", "cjr-gfx"); edb("'cjn-best'", "'cjr-best'")
+edb("(R.parent / 'coast.html').write_text(s)", '''rep("  world.step(dt);\\n  // safety net", "  for (const v of vehicles) if (v.state === 'loose') harbour(v, dt);\\n  if (player.crashed) harbour(player.veh, dt); flotsam();\\n  world.step(dt);\\n  // safety net")
+rep("  for (const v of vehicles) if (v.state === 'loose') tyres(v, dt);\\n  if (player.crashed) tyres(player.veh, dt);", "  for (const v of vehicles) if (v.state === 'loose' && !v.wet) tyres(v, dt);\\n  if (player.crashed && !player.veh.wet) tyres(player.veh, dt);")
+rep("spillRng = rng(9091); spillT = 0;", "spillRng = rng(9091); spillT = 0; if (player.veh) { player.veh.wet = 0; player.veh.sunk = false; } if (player.body) player.body.collisionFilterMask = MASK_ALL;")
+rep("const n = Math.min(80, 26 * R) * I * dt;", "const n = Math.min(150, 44 * R) * I * dt;"); rep("s0: (1.3 + Math.random() * 1.1) * (0.5 + I * 0.6), s1: 0.5, a: 0.75,", "s0: (1.5 + Math.random() * 1.05) * (0.5 + I * 0.5), s1: 0.7, a: 0.5,")
+rep("    _tgtLook.set(mp.x + _fwd.x * 10, mp.y + 0.9, mp.z + _fwd.z * 10);", "    const bay = THREE.MathUtils.smoothstep(mp.x, -300, -270) * (1 - THREE.MathUtils.smoothstep(mp.z, -120, -60)); _tgtPos.y += 0.85 * bay; // above the bay the camera rides a little higher and leans towards the water\\n    _tgtLook.set(mp.x + _fwd.x * 10 - _fwd.z * 0.9 * bay, mp.y + 0.9 + 0.45 * bay, mp.z + _fwd.z * 10 + _fwd.x * 0.9 * bay);")
+rep("        const dx = c.x - b.position.x, dz = c.z - b.position.z;\\n        if (dx * dx + dz * dz > (hl + c.r + 1) ** 2) continue;", "        const cx = c.wall ? THREE.MathUtils.clamp(b.position.x, c.x - c.ex, c.x + c.ex) : c.x, cz = c.wall ? THREE.MathUtils.clamp(b.position.z, c.z - c.ez, c.z + c.ez) : c.z, dx = cx - b.position.x, dz = cz - b.position.z;\\n        if (dx * dx + dz * dz > (hl + c.r + 1) ** 2 || (c.wall && b.position.y - u.t.H * 0.5 > 1.1)) continue;")
+rep("let nx = px - c.x, nz = pz - c.z; const dist", "let nx = px - cx, nz = pz - cz; const dist")
+rep("if (sp > (c.small ? 2.2 : 9) && u.t.mass > 900) { // snap it", "if (sp > (c.wall ? 3.4 : c.small ? 2.2 : 9) && u.t.mass > 900) { // snap it")
+rep("const ls = c.small ? 0.06 : 0.3; ox", "const ls = c.wall ? 0.16 : c.small ? 0.06 : 0.3; if (c.wall) puff(pos, 'dust'); if (c.wall && u.isPlayer && !player.crashed) crash({ body: null }); ox")
+rep("fxState.flash = 0.35;", "fxState.flash = 0.16;")
+rep("    if (v.state === 'gone') continue;\\n    let w = 0;", "    if (v.state === 'gone' || v.sunk) continue; // nothing left to look at under the water\\n    let w = 0;")
+rep("  _ac.multiplyScalar(1 / ws);", "  _ac.multiplyScalar(1 / ws); _ac.y = Math.max(_ac.y, 0.6);")
+rep("clearcoatNormal + (t1 * b.x + t2 * b.y) * 0.42 * wd * (0.4 + 0.6 * uRain)", "clearcoatNormal + (t1 * b.x + t2 * b.y) * 0.42 * wd * uRain")
+rep("emissive: '#fff1d6', emissiveIntensity: 16", "emissive: '#fff1d6', emissiveIntensity: 6"); rep("emissive: '#fff0d2', emissiveIntensity: 9,", "emissive: '#fff0d2', emissiveIntensity: 4,"); rep("emissiveMap: M.tex, emissiveIntensity: 13,", "emissiveMap: M.tex, emissiveIntensity: 5,")
+rep(" setGfx, GFX, applyLook,", " setGfx, GFX, applyLook, bakeSun, SM, inSea, harbour, LOOKS,")
+(R.parent / 'coast.html').write_text(s)''')
+exec(compile(b, 'assemble', 'exec'), {'SRC': SRC, 'R': N, '__file__': str(N / 'assemble.py'), '__name__': 'x'})
