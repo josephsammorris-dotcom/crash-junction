@@ -3,7 +3,7 @@ under 16 MB), for sharing as a single file.  Usage: python3 tools/build_standalo
 import base64, pathlib, re
 import sys
 repo = pathlib.Path(__file__).resolve().parent.parent
-src = (repo / 'game.html').read_text()
+src = (repo / next((a.split('=', 1)[1] for a in sys.argv if a.startswith('--src=')), 'game.html')).read_text()
 emb = {}
 import subprocess
 import tempfile; tmp = pathlib.Path(tempfile.mkdtemp())
