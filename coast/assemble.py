@@ -335,5 +335,22 @@ rep("  m.customProgramCacheKey = () => 'cjmodel';", """  if (M.det) { const f0 =
 rep("clearcoatNormal + (t1 * b.x + t2 * b.y) * 0.42 * wd * (0.4 + 0.6 * uRain)", "clearcoatNormal + (t1 * b.x + t2 * b.y) * 0.42 * wd * uRain")
 rep("emissive: '#fff1d6', emissiveIntensity: 16", "emissive: '#fff1d6', emissiveIntensity: 6"); rep("emissive: '#fff0d2', emissiveIntensity: 9,", "emissive: '#fff0d2', emissiveIntensity: 4,"); rep("emissiveMap: M.tex, emissiveIntensity: 13,", "emissiveMap: M.tex, emissiveIntensity: 5,")
 rep(" setGfx, GFX, applyLook,", " setGfx, GFX, applyLook, bakeSun, SM, inSea, harbour, LOOKS,")
+# boost flames stay on the pipes instead of being left behind on the road
+rep("s0: 0.24 + Math.random() * 0.14, s1: 0.06, a: 0.55, life: 0.1 + Math.random() * 0.08, drag: 2.5,", "s0: 0.34 + Math.random() * 0.16, s1: 0.08, a: 0.7, life: 0.06 + Math.random() * 0.06, drag: 0,")
+# racing-game chase view: always the same distance behind, low over the boot, swinging a touch wide in bends and tipping with the road
+i = s.index("    const back = 5.1 + player.speed * 0.02;"); j = s.index("    kPos = kLook = 1; chase(_tgtPos, cam.pos, 'cp', dtReal);", i); j = s.index("\\n", j)
+s = s[:i] + """    raceCam(player.mesh.position, dy, dtReal); kPos = kLook = 1;""" + s[j:]
+rep("function updateCamera(dtReal) {", """const RC = { yaw: 0, pitch: 0, y: 0, back: 0, v: 0, a: 0, t: -9 };
+function raceCam(p, yaw, dt) {
+  const tall = camera.aspect < 0.8, v = Math.abs(player.speed), fresh = realClock - RC.t < 0.25 && Math.abs(RC.y - p.y) < 6; RC.t = realClock; const ease = (r) => fresh ? 1 - Math.exp(-dt * r) : 1;
+  const w = Math.atan2(Math.sin(yaw - RC.yaw), Math.cos(yaw - RC.yaw)); RC.yaw += w * ease(6.5); // the nose turns in first, the view follows
+  const fx = Math.sin(yaw), fz = Math.cos(yaw), slope = (groundY(p.x + fx * 9, p.z + fz * 9) - groundY(p.x - fx * 4, p.z - fz * 4)) / 13; RC.pitch += (slope - RC.pitch) * ease(4.5); RC.y += (p.y - RC.y) * ease(22);
+  RC.a += ((fresh && dt > 0.001 ? THREE.MathUtils.clamp((v - RC.v) / dt, -14, 14) : 0) - RC.a) * ease(3); RC.v = v; // pulls away a little under power, closes up under braking
+  const back = (tall ? 6.7 : 5.15) + THREE.MathUtils.clamp(RC.a * 0.045, -0.4, 0.5) + (player.boosting ? 0.35 : 0); RC.back += (back - RC.back) * ease(3.5);
+  const cx = Math.sin(RC.yaw), cz = Math.cos(RC.yaw), B = RC.back, up = tall ? 1.46 : 1.2, A = 14;
+  _tgtPos.set(p.x - cx * B, RC.y + up - RC.pitch * B * 0.85, p.z - cz * B); _tgtLook.set(p.x + cx * A, RC.y + (tall ? -0.35 : 0.5) + RC.pitch * A * 0.85, p.z + cz * A);
+}
+function updateCamera(dtReal) {""")
+rep("14 * sf * sf + (player.boosting ? 13 : 0)", "9 * sf * sf + (player.boosting ? 8 : 0)")
 (R.parent / 'coast.html').write_text(s)''')
 exec(compile(b, 'assemble', 'exec'), {'SRC': SRC, 'FLEETJS': (C / 'fleet.js').read_text(), 'GFXJS': (C / 'gfx.js').read_text(), 'PHOTOJS': (C / 'photo.js').read_text(), 'FLAMEJS': (C / 'flames.js').read_text(), 'R': N, '__file__': str(N / 'assemble.py'), '__name__': 'x'})
