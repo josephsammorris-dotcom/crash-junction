@@ -337,6 +337,35 @@ rep("emissive: '#fff1d6', emissiveIntensity: 16", "emissive: '#fff1d6', emissive
 rep(" setGfx, GFX, applyLook,", " setGfx, GFX, applyLook, bakeSun, SM, inSea, harbour, LOOKS,")
 # boost flames stay on the pipes instead of being left behind on the road
 rep("s0: 0.24 + Math.random() * 0.14, s1: 0.06, a: 0.55, life: 0.1 + Math.random() * 0.08, drag: 2.5,", "s0: 0.34 + Math.random() * 0.16, s1: 0.08, a: 0.7, life: 0.06 + Math.random() * 0.06, drag: 0,")
+# your car: the hand-made concept car (tools/model_prep/racer.py) in place of the Meshy coupe
+rep("const emb = window.__hsxModels && window.__hsxModels[name];", "const file = name === 'player' ? 'racer' : name, emb = window.__hsxModels && window.__hsxModels[file];")
+rep("new URL('models/' + name + (window.__hsxModelExt || '.cjm'), document.baseURI); const r = await fetch(u); if (!r.ok) continue;", "new URL('models/' + file + (window.__hsxModelExt || '.cjm'), document.baseURI); const r = await fetch(u); if (!r.ok) continue;")
+rep("new THREE.BufferAttribute(Float32Array.from(blob(d.nrm, Int8Array), (v) => Math.max(-1, v / 127)), 3)); // packed as bytes", "new THREE.BufferAttribute(d.nf ? blob(d.nrm, Float32Array) : Float32Array.from(blob(d.nrm, Int8Array), (v) => Math.max(-1, v / 127)), 3));")
+rep("await Promise.all(['player', 'coupe',", "await Promise.all(['racer', 'coupe',")
+rep("const h = HD[name.split('_')[0]];", "const h = HD[file.split('_')[0]];")
+rep("metalnessFactor = mix(metalnessFactor, 0.3 * pm, gm);'", "metalnessFactor = max(mix(metalnessFactor, 0.3 * pm, gm), mk.b * 0.92);'")
+i = s.index("    const cab = { ...M.cab, drop: 0.11 }; playerCabin(inner, B, cab, t.W);"); j = s.index("  } else if (name === 'estate' || M.cab) {", i)
+s = s[:i] + """    parts.cab = { c: M.cab, B, cz: 0, W: t.W, pillars: false, seats: [0.2, -0.6] }; racerDriver(inner, B);
+    parts.revMat = new THREE.MeshStandardMaterial({ color: '#cfd3d6', emissive: '#ffffff', emissiveIntensity: 0.05, roughness: 0.1 });
+    part(inner, new THREE.BoxGeometry(0.34, 0.12, 0.015), crashPlateMat, 0, B + 0.335, -2.29).rotation.y = Math.PI;
+    parts.exhaust = []; const soot = new THREE.MeshStandardMaterial({ color: '#0c0c0d', roughness: 0.9 });
+    for (const s of [-1, 1]) {
+      const pipe = part(inner, new THREE.CylinderGeometry(0.06, 0.06, 0.2, 24, 1, true), chrome, s * 0.4, B + 0.27, -2.26); pipe.rotation.x = Math.PI / 2;
+      const core = part(inner, new THREE.CircleGeometry(0.056, 20), soot, s * 0.4, B + 0.27, -2.3); core.rotation.y = Math.PI;
+      const tip = new THREE.Object3D(); tip.position.set(s * 0.4, B + 0.27, -2.4); inner.add(tip); parts.exhaust.push(tip);
+    }
+""" + s[j:]
+rep("function playerCabin(inner, B, cab, W) {", """function racerDriver(inner, B) { // central driving seat: race suit, gloves on the wheel, white helmet with a dark visor
+  const suit = new THREE.MeshStandardMaterial({ color: '#1d3f8f', roughness: 0.8 }), dark = new THREE.MeshStandardMaterial({ color: '#0d0e10', metalness: 0.6, roughness: 0.15 });
+  part(inner, new RoundedBoxGeometry(0.36, 0.44, 0.22, 3, 0.09), suit, 0, B + 0.62, 0.22).rotation.x = -0.32;
+  for (const s of [-1, 1]) { const a = part(inner, new THREE.CapsuleGeometry(0.045, 0.36, 4, 10), suit, s * 0.17, B + 0.66, 0.5); a.rotation.set(1.42, 0, s * 0.12); }
+  part(inner, new THREE.SphereGeometry(0.125, 24, 16), new THREE.MeshPhysicalMaterial({ color: '#f2f2ee', roughness: 0.25, clearcoat: 1 }), 0, B + 0.96, 0.17);
+  part(inner, new THREE.SphereGeometry(0.127, 24, 8, Math.PI * 0.15, Math.PI * 0.7, Math.PI * 0.36, Math.PI * 0.2), dark, 0, B + 0.96, 0.17);
+}
+function playerCabin(inner, B, cab, W) {""")
+rep("<p class=\\"small\\">Vehicle models made with Meshy (CC BY 4.0).</p>", "<p class=\\"small\\">Your car: “Car Concept” by Eric Chadwick / Darmstadt Graphics Group GmbH, from a public-domain model by Unity Fan (CC BY 4.0), adapted. Traffic made with Meshy (CC BY 4.0).</p>")
+rep("ty2 = p.y - _bf.y * L * 0.5 + ly + 0.12,", "ty2 = p.y - _bf.y * L * 0.5 + ly + (own ? -0.16 : 0.12),")
+rep("if (d < 85) dynLight(tx - _bf.x * 0.4, ty2, tz - _bf.z * 0.4,", "if (d < 85) dynLight(tx - _bf.x * (own ? 1.8 : 0.4), ty2 - (own ? 0.74 : 0), tz - _bf.z * (own ? 1.8 : 0.4),")
 # racing-game chase view: always the same distance behind, low over the boot, swinging a touch wide in bends and tipping with the road
 i = s.index("    const back = 5.1 + player.speed * 0.02;"); j = s.index("    kPos = kLook = 1; chase(_tgtPos, cam.pos, 'cp', dtReal);", i); j = s.index("\\n", j)
 s = s[:i] + """    raceCam(player.mesh.position, dy, dtReal); kPos = kLook = 1;""" + s[j:]

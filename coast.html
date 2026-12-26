@@ -419,7 +419,7 @@ body.touchmode[data-ui="running"] .tune-toggle { display: block; } body.touchmod
   <label class="check" for="tuneRumble"><input type="checkbox" id="tuneRumble" checked> Controller rumble</label>
   <label class="check" for="tuneDebug"><input type="checkbox" id="tuneDebug"> Show debug stats</label>
   <p class="small">Sound effects: Stunt Rally 3, SuperTuxKart, OpenSFX and 0 A.D. (Wildfire Games) contributors, and freesound.org recordings by Halleck, audible-edge, han1, patchen, Daniel Simion and others (CC BY / CC BY-SA / CC0). Full list in audio/CREDITS.md.</p>
-  <p class="small">Vehicle models made with Meshy (CC BY 4.0).</p>
+  <p class="small">Your car: “Car Concept” by Eric Chadwick / Darmstadt Graphics Group GmbH, from a public-domain model by Unity Fan (CC BY 4.0), adapted. Traffic made with Meshy (CC BY 4.0).</p>
 </div>
 <button class="finish-btn" id="backBtn" hidden>Results <kbd class="kb">Enter</kbd><kbd class="pad">B</kbd></button>
 
@@ -2223,7 +2223,7 @@ async function loadProps() {
 const HD = {};
 async function loadHD() {
   const one = async (n, k) => { try { const r = await fetch(new URL('models/hd/' + n + '_' + k + '.jpg', document.baseURI)); if (!r.ok) throw 0; const im = await createImageBitmap(await r.blob(), { imageOrientation: 'none', premultiplyAlpha: 'none', colorSpaceConversion: 'none' }); const t = new THREE.Texture(im); t.flipY = false; t.colorSpace = k === 'c' ? THREE.SRGBColorSpace : THREE.NoColorSpace; t.anisotropy = 16; t.needsUpdate = true; (HD[n] ||= {})[k] = t; } catch (e) { console.warn('hd', n, k); } };
-  if (!TOUCH_HD) await Promise.all(['player', 'coupe', 'fastback', 'estate', 'pickup', 'bus', 'boxtruck', 'hauler', 'tanker'].flatMap((n) => (n === 'estate' ? ['c'] : ['c', 'd']).map((k) => one(n, k))));
+  if (!TOUCH_HD) await Promise.all(['racer', 'coupe', 'fastback', 'estate', 'pickup', 'bus', 'boxtruck', 'hauler', 'tanker'].flatMap((n) => (n === 'estate' ? ['c'] : ['c', 'd']).map((k) => one(n, k))));
 }
 const TOUCH_HD = window.matchMedia && matchMedia('(pointer: coarse)').matches; // phones keep the smaller set
 async function loadModels() {
@@ -2231,16 +2231,16 @@ async function loadModels() {
   for (const name of ['estate', 'fastback', 'coupe', 'bus', 'boxtruck', 'hauler_tractor', 'hauler_trailer', 'pickup', 'tanker_tractor', 'tanker_trailer', 'player']) {
     try {
       let buf;
-      const emb = window.__hsxModels && window.__hsxModels[name];
+      const file = name === 'player' ? 'racer' : name, emb = window.__hsxModels && window.__hsxModels[file];
       if (emb) { const b = atob(emb), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); buf = u.buffer; }
-      else { const u = (window.__hsxModelURLs && window.__hsxModelURLs[name]) || new URL('models/' + name + (window.__hsxModelExt || '.cjm'), document.baseURI); const r = await fetch(u); if (!r.ok) continue; buf = await r.arrayBuffer(); }
+      else { const u = (window.__hsxModelURLs && window.__hsxModelURLs[name]) || new URL('models/' + file + (window.__hsxModelExt || '.cjm'), document.baseURI); const r = await fetch(u); if (!r.ok) continue; buf = await r.arrayBuffer(); }
       const dv = new DataView(buf); if (dv.getUint32(0, true) !== 0x324d4a43) continue; // 'CJM2'
       const jl = dv.getUint32(4, true), H = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 8, jl))), base = 8 + jl;
       const blob = (i, T) => { const [o, n] = H.blobs[i]; return new T(buf.slice(base + o, base + o + n)); };
       const geo = (d) => {
         const g = new THREE.BufferGeometry();
         g.setAttribute('position', new THREE.BufferAttribute(blob(d.pos, Float32Array), 3));
-        g.setAttribute('normal', new THREE.BufferAttribute(Float32Array.from(blob(d.nrm, Int8Array), (v) => Math.max(-1, v / 127)), 3)); // packed as bytes
+        g.setAttribute('normal', new THREE.BufferAttribute(d.nf ? blob(d.nrm, Float32Array) : Float32Array.from(blob(d.nrm, Int8Array), (v) => Math.max(-1, v / 127)), 3));
         g.setAttribute('uv', new THREE.BufferAttribute(blob(d.uv, Float32Array), 2));
         g.setIndex(new THREE.BufferAttribute(blob(d.idx, d.big ? Uint32Array : Uint16Array), 1));
         g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 3).fill(1), 3)); // tinted by dirt and dents
@@ -2262,7 +2262,7 @@ async function loadModels() {
       };
       MODELS[name].big = !['estate', 'fastback', 'coupe', 'pickup', 'player'].includes(name);
       if (WHITE_PAINT.has(name)) whitePaintMask(MODELS[name]);
-      await hd; { const h = HD[name.split('_')[0]]; if (h && h.c) { MODELS[name].tex.dispose(); MODELS[name].tex = h.c; MODELS[name].det = h.d || null; } }
+      await hd; { const h = HD[file.split('_')[0]]; if (h && h.c) { MODELS[name].tex.dispose(); MODELS[name].tex = h.c; MODELS[name].det = h.d || null; } }
     } catch (e) { console.warn('model', name, e); }
   }
   if (window.__hsxModelExt) { // test builds: say how many models arrived
@@ -2301,7 +2301,7 @@ function modelMat(M, colour) {
   float lm = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
   diffuseColor.rgb = mix(diffuseColor.rgb, uPaint * clamp(lm / uRef, 0.25, 1.8), pm);`)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n' + (M.det ? '  vec3 dtl = texture2D(uDet, vMapUv).rgb; roughnessFactor = clamp(dtl.b, 0.08, 1.0);' : '') + '  roughnessFactor = mix(mix(roughnessFactor, 0.34, mk.g * 0.6), 0.24, pm);')
-      .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\n  metalnessFactor = mix(metalnessFactor, 0.3 * pm, gm);')
+      .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\n  metalnessFactor = max(mix(metalnessFactor, 0.3 * pm, gm), mk.b * 0.92);')
       .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n  material.clearcoat *= max(pm, 0.55 * mk.g);'); wetPaint(sh);
   };
   if (M.det) { const f0 = m.userCompile(); m.onBeforeCompile = (sh) => { f0(sh); sh.fragmentShader = 'uniform sampler2D uDet; ' + sh.fragmentShader.replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
@@ -2354,15 +2354,14 @@ function buildModelCar(name, colour, t, parts, inner) {
   }
   // a simple cabin: lined walls and seats behind the glass
   if (name === 'player') {
-    const cab = { ...M.cab, drop: 0.11 }; playerCabin(inner, B, cab, t.W);
-    parts.cab = { c: cab, B, cz: 0, W: t.W, pillars: false, seats: [-0.1, -0.95] };
+    parts.cab = { c: M.cab, B, cz: 0, W: t.W, pillars: false, seats: [0.2, -0.6] }; racerDriver(inner, B);
     parts.revMat = new THREE.MeshStandardMaterial({ color: '#cfd3d6', emissive: '#ffffff', emissiveIntensity: 0.05, roughness: 0.1 });
-    part(inner, new THREE.BoxGeometry(0.36, 0.18, 0.02), crashPlateMat, 0, B + 0.64, -t.L / 2 + 0.03).rotation.y = Math.PI;
+    part(inner, new THREE.BoxGeometry(0.34, 0.12, 0.015), crashPlateMat, 0, B + 0.335, -2.29).rotation.y = Math.PI;
     parts.exhaust = []; const soot = new THREE.MeshStandardMaterial({ color: '#0c0c0d', roughness: 0.9 });
     for (const s of [-1, 1]) {
-      const pipe = part(inner, new THREE.CylinderGeometry(0.065, 0.065, 0.3, 16), chrome, s * t.W * 0.24, B + 0.3, -t.L / 2 + 0.1); pipe.rotation.x = Math.PI / 2;
-      const core = part(inner, new THREE.CircleGeometry(0.05, 14), soot, s * t.W * 0.24, B + 0.3, -t.L / 2 - 0.052); core.rotation.y = Math.PI;
-      const tip = new THREE.Object3D(); tip.position.set(s * t.W * 0.24, B + 0.3, -t.L / 2 - 0.1); inner.add(tip); parts.exhaust.push(tip);
+      const pipe = part(inner, new THREE.CylinderGeometry(0.06, 0.06, 0.2, 24, 1, true), chrome, s * 0.4, B + 0.27, -2.26); pipe.rotation.x = Math.PI / 2;
+      const core = part(inner, new THREE.CircleGeometry(0.056, 20), soot, s * 0.4, B + 0.27, -2.3); core.rotation.y = Math.PI;
+      const tip = new THREE.Object3D(); tip.position.set(s * 0.4, B + 0.27, -2.4); inner.add(tip); parts.exhaust.push(tip);
     }
   } else if (name === 'estate' || M.cab) {
     const cab = M.cab || { belt: 0.9, roof: 1.4, zf0: 0.86, zf1: 0.3, zr0: -2.15, zr1: -2.05, wb: 0.86, wt: 0.8 };
@@ -2390,6 +2389,13 @@ function buildModelCar(name, colour, t, parts, inner) {
 function centrePart(m) {
   const g = m.geometry = m.geometry.clone(); g.computeBoundingBox(); const c = g.boundingBox.getCenter(new THREE.Vector3());
   g.translate(-c.x, -c.y, -c.z); m.position.add(c); g.computeBoundingSphere();
+}
+function racerDriver(inner, B) { // central driving seat: race suit, gloves on the wheel, white helmet with a dark visor
+  const suit = new THREE.MeshStandardMaterial({ color: '#1d3f8f', roughness: 0.8 }), dark = new THREE.MeshStandardMaterial({ color: '#0d0e10', metalness: 0.6, roughness: 0.15 });
+  part(inner, new RoundedBoxGeometry(0.36, 0.44, 0.22, 3, 0.09), suit, 0, B + 0.62, 0.22).rotation.x = -0.32;
+  for (const s of [-1, 1]) { const a = part(inner, new THREE.CapsuleGeometry(0.045, 0.36, 4, 10), suit, s * 0.17, B + 0.66, 0.5); a.rotation.set(1.42, 0, s * 0.12); }
+  part(inner, new THREE.SphereGeometry(0.125, 24, 16), new THREE.MeshPhysicalMaterial({ color: '#f2f2ee', roughness: 0.25, clearcoat: 1 }), 0, B + 0.96, 0.17);
+  part(inner, new THREE.SphereGeometry(0.127, 24, 8, Math.PI * 0.15, Math.PI * 0.7, Math.PI * 0.36, Math.PI * 0.2), dark, 0, B + 0.96, 0.17);
 }
 function playerCabin(inner, B, cab, W) {
     // ---- a proper cabin behind the glass: bucket seats, rear bench, dash, and a helmeted driver
@@ -3262,8 +3268,8 @@ function lampsOf(g, inner, parts, v, cam, t) {
       if (d < 135) { const s = one ? 0.55 : 1; dynLight(hx + _bf.x * 0.35, hy, hz + _bf.z * 0.35, 330 * s * k, 312 * s * k, 275 * s * k, 38, 1.5, 0.45, 0.25, _bf.x * 0.995, _bf.y - 0.075, _bf.z * 0.995, 0.86, 0.985); }
       if (fc > 0.12) { const a = THREE.MathUtils.smoothstep(fc, 0.12, 0.95) * k; for (const s of one ? [1] : [-1, 1]) addFlare(hx + _br.x * W * 0.36 * s + _bf.x * 0.06, hy + _br.y * W * 0.36 * s, hz + _br.z * W * 0.36 * s + _bf.z * 0.06, 8, 7.7, 6.9, sz * (1.1 + a * 1.3), 0.1 + a * 0.6); } }
   }
-  if (!dead) { const br = v ? (own ? parts.tailMat && parts.tailMat.emissiveIntensity > 3 : v.state !== 'loose' && (v.braking || (v.panic && v.panic.brake))) : false, tr = v && v.zone ? v.zone.rear : 0; if (tr < 1.1 && !(v && v.trailer && !v.trailerOff)) { const k = (br ? 1 : 0.3) * flick * Math.max(0.45, NK), tx = p.x - _bf.x * L * 0.5, ty2 = p.y - _bf.y * L * 0.5 + ly + 0.12, tz = p.z - _bf.z * L * 0.5;
-      if (d < 85) dynLight(tx - _bf.x * 0.4, ty2, tz - _bf.z * 0.4, 13 * k, 0.8 * k, 0.4 * k, 9, 0.9, 0.3, 0);
+  if (!dead) { const br = v ? (own ? parts.tailMat && parts.tailMat.emissiveIntensity > 3 : v.state !== 'loose' && (v.braking || (v.panic && v.panic.brake))) : false, tr = v && v.zone ? v.zone.rear : 0; if (tr < 1.1 && !(v && v.trailer && !v.trailerOff)) { const k = (br ? 1 : 0.3) * flick * Math.max(0.45, NK), tx = p.x - _bf.x * L * 0.5, ty2 = p.y - _bf.y * L * 0.5 + ly + (own ? -0.16 : 0.12), tz = p.z - _bf.z * L * 0.5;
+      if (d < 85) dynLight(tx - _bf.x * (own ? 1.8 : 0.4), ty2 - (own ? 0.74 : 0), tz - _bf.z * (own ? 1.8 : 0.4), 13 * k, 0.8 * k, 0.4 * k, 9, 0.9, 0.3, 0);
       if (fc < -0.05) { const a = THREE.MathUtils.smoothstep(-fc, 0.05, 0.8); for (const s of [-1, 1]) addFlare(tx + _br.x * W * 0.37 * s, ty2 + _br.y * W * 0.37 * s, tz + _br.z * W * 0.37 * s, 6.5 * k, 0.35 * k, 0.16 * k, sz * (br ? 1.7 : 1.05), a * (br ? 0.85 : 0.55)); } } }
   if (crashedV && !dead && v.sev > 0.2 && d < 90 && Math.sin(realClock * 8.2 + p.x) > 0) for (const e of [-1, 1]) for (const s of [-1, 1]) addFlare(p.x + _bf.x * L * 0.48 * e + _br.x * W * 0.45 * s, p.y + _bf.y * L * 0.48 * e + _br.y * W * 0.45 * s + ly, p.z + _bf.z * L * 0.48 * e + _br.z * W * 0.45 * s, 5, 1.9, 0.12, sz * 1.2, 0.6); // hazard lights on the wrecks
 }
