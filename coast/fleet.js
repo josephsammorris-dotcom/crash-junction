@@ -49,11 +49,22 @@ function fleetKind(key, built) {
     for (const [kind, B0] of near) {
       if (far && !B0.big) continue; const B = far ? lighter(B0, PHONE ? 0.15 : 0.085) : B0; if (!B.i.length) continue; const g = new THREE.BufferGeometry(), f = (n, a, s) => g.setAttribute(n, new THREE.Float32BufferAttribute(a, s)); f('position', B.p, 3); f('normal', B.n, 3); f('uv', B.u, 2); f('color', B.c, 3); f('aWh', B.w, 4); g.setIndex(B.i);
       g.setAttribute('iPaint', S.paint); g.setAttribute('iAnim', S.anim); SHARED_GEO.add(g);
-      const im = new THREE.InstancedMesh(g, B0.fm || (B0.fm = fleetMat(B0.mat, kind)), FLEET_MAX); im.instanceMatrix = S.m; im.frustumCulled = false; im.castShadow = B0.cast && !far; im.receiveShadow = true; im.renderOrder = B0.order; im.count = 0; im.visible = false; scene.add(im); S.meshes.push(im); mirrorHide.push(im);
+      const im = new THREE.InstancedMesh(g, B0.fm || (B0.fm = fleetMat(B0.mat, kind)), FLEET_MAX); im.instanceMatrix = S.m; im.frustumCulled = false; im.castShadow = B0.cast && !far && !PHONE; im.receiveShadow = true; im.renderOrder = B0.order; im.count = 0; im.visible = false; scene.add(im); S.meshes.push(im); mirrorHide.push(im);
     }
     return S;
   };
-  const K = { near: set(false), far: set(true) }; FLEET.set(key, K); return K;
+  const K = { near: set(false), far: set(true), shade: PHONE ? shadeSet(near) : null }; FLEET.set(key, K); return K;
+}
+// On phones every vehicle, whole or smashed, throws its shadow from one light outline of its kind: a pile-up used to redraw each broken panel a second time just for that
+const shadeMat = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, shadowSide: THREE.BackSide });
+function shadeSet(near) {
+  const src = { p: [], n: [], u: [], c: [], w: [], i: [] }; for (const B of near.values()) if (B.cast) { const base = src.p.length / 3; for (const k of ['p', 'n', 'u', 'c']) for (const x of B[k]) src[k].push(x); for (let i = 0; i < B.w.length; i++) src.w.push(0); for (const x of B.i) src.i.push(base + x); }
+  const L = lighter(src, 0.17), g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(L.p, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(L.n, 3)); g.setIndex(L.i); SHARED_GEO.add(g);
+  const S = { n: 0, m: new THREE.InstancedBufferAttribute(new Float32Array(FLEET_MAX * 16), 16) }, im = S.mesh = new THREE.InstancedMesh(g, shadeMat, FLEET_MAX); S.m.setUsage(THREE.DynamicDrawUsage); im.instanceMatrix = S.m; im.frustumCulled = false; im.castShadow = true; im.count = 0; im.visible = false; scene.add(im); mirrorHide.push(im); return S;
+}
+function shadeAdd(built, t, d2) {
+  if (d2 > 5000) return; const cj = built.parts.cj, K = FLEET.get(cj ? t : 'p' + (t.label || '') + built.group.uuid), S = K && K.shade; if (!S || S.n >= FLEET_MAX) return;
+  const g = built.group; _fm.compose(g.position, g.quaternion, g.scale); built.inner.updateMatrix(); _fm.multiply(built.inner.matrix).toArray(S.m.array, S.n++ * 16);
 }
 function fleetAdd(built, t, d2, brake) {
   const P = built.parts, cj = P.cj === undefined ? (P.cj = cjOf(built.inner)) : P.cj, key = cj ? t : 'p' + (t.label || '') + built.group.uuid; let K = FLEET.get(key);
@@ -62,11 +73,13 @@ function fleetAdd(built, t, d2, brake) {
   _fm.compose(g.position, g.quaternion, g.scale); built.inner.updateMatrix(); _fm.multiply(built.inner.matrix).toArray(S.m.array, i * 16); const c = cj.paint; S.paint.array[i * 3] = c.r; S.paint.array[i * 3 + 1] = c.g; S.paint.array[i * 3 + 2] = c.b;
   const w = P.wheels[0]; let st = 0; for (const q of P.wheels) if (q.front) { st = q.mesh.rotation.y; break; } S.anim.array[i * 3] = w ? w.spin.rotation.x % 6.2831853 : 0; S.anim.array[i * 3 + 1] = st; S.anim.array[i * 3 + 2] = brake; return true;
 }
+function quietShadow(v) { const cj = v.parts.cj, K = FLEET.get(cj ? v.t : 'p' + (v.t.label || '') + v.group.uuid); if (!K || !K.shade) return; v.noCast = true; v.inner.traverse((o) => { if (o.isMesh && !(v.wreck && o.parent === v.wreck)) o.castShadow = false; }); }
 function fleetSync(cx, cz) {
-  for (const K of FLEET.values()) K.near.n = K.far.n = 0;
-  const put = (built, t, can) => { const g = built.group, dx = g.position.x - cx, dz = g.position.z - cz, d2 = dx * dx + dz * dz, on = d2 < CULL_D2, b = on && can && fleetAdd(built, t, d2, built.parts.tailMat ? built.parts.tailMat.emissiveIntensity : 0); g.visible = on && !b; g.matrixWorldAutoUpdate = g.visible; return on; };
-  for (const v of vehicles) if (v.state !== 'gone') v.shown = put(v, v.t, intact(v));
+  for (const K of FLEET.values()) { K.near.n = K.far.n = 0; if (K.shade) K.shade.n = 0; }
+  const put = (built, t, can) => { const g = built.group, dx = g.position.x - cx, dz = g.position.z - cz, d2 = dx * dx + dz * dz, on = d2 < CULL_D2, b = on && can && fleetAdd(built, t, d2, built.parts.tailMat ? built.parts.tailMat.emissiveIntensity : 0); g.visible = on && !b; g.matrixWorldAutoUpdate = g.visible; if (PHONE && on && (b || (built.noCast && !built.hulk))) shadeAdd(built, t, d2); return on; };
+  for (const v of vehicles) if (v.state !== 'gone') { if (PHONE && !v.noCast && !intact(v) && !(v.wreck && !v.wreck.userData.fade)) quietShadow(v); v.hulk = !!v.wreck; v.shown = put(v, v.t, intact(v)); }
   const gh = (q) => { const t = q.t || TYPES[q.type]; put(q.built, t, true); if (q.built.trailer) put(q.built.trailer, t.trailer, true); }; for (const q of ghostsIn.values()) gh(q); for (const q of ghostsOut) gh(q);
+  for (const K of FLEET.values()) if (K.shade) { const S = K.shade, m = S.mesh; m.count = S.n; m.visible = S.n > 0; if (S.n) { S.m.clearUpdateRanges(); S.m.addUpdateRange(0, S.n * 16); S.m.needsUpdate = true; } }
   for (const K of FLEET.values()) for (const S of [K.near, K.far]) { for (const m of S.meshes) { m.count = S.n; m.visible = S.n > 0; } if (S.n) for (const [a, s] of [[S.m, 16], [S.paint, 3], [S.anim, 3]]) { a.clearUpdateRanges(); a.addUpdateRange(0, S.n * s); a.needsUpdate = true; } }
 }
 // Vehicles that leave the road undamaged are kept and sent round again (resprayed if need be): building one from scratch mid-drive costs a visible hitch

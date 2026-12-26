@@ -60,6 +60,8 @@ ed(r, "sun.shadow.bias = -0.0003; sun.shadow.normalBias = 0.04;", "sun.shadow.bi
 ed(r, "  const old = renderer.getRenderTarget();\n  for (let i = 0; i < faces", "  const old = renderer.getRenderTarget(), ro = WET.uReflOn.value; WET.uReflOn.value = 0; SKY.uDisc.value = 0;\n  for (let i = 0; i < faces")
 ed(r, "  renderer.setRenderTarget(old); renderer.shadowMap.needsUpdate = su;\n  if (probe.face >= 6)", "  renderer.setRenderTarget(old); renderer.shadowMap.needsUpdate = su; WET.uReflOn.value = ro;\n  if (probe.face >= 6)")
 edcut(r, "function mirrorPlane() {", "function renderMirror() {", "function mirrorPlane() { mirror.n.set(0, 1, 0); mirror.p.set(camera.position.x, SEA, camera.position.z); }\nconst seaBox = new THREE.Box3(new THREE.Vector3(-2500, SEA - 1, -2500), new THREE.Vector3(-17, SEA + 1, 0)), _fr = new THREE.Frustum(), _frm = new THREE.Matrix4();\n")
+# the reflection used to swallow the shadow update, so with the sea in shot nothing that moves had a shadow
+ed(r, "renderer.setRenderTarget(RT.mirror); renderer.clear(); renderer.render(scene, mc);", "const su = renderer.shadowMap.needsUpdate; renderer.shadowMap.needsUpdate = false; renderer.setRenderTarget(RT.mirror); renderer.clear(); renderer.render(scene, mc); renderer.shadowMap.needsUpdate = su;")
 ed(r, "function renderMirror() {\n", "function renderMirror() {\n  _fr.setFromProjectionMatrix(_frm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)); if (!_fr.intersectsBox(seaBox)) return; // no water in shot\n")
 ed(r, "if (d2 > 75 * 75)", "if (d2 > 45 * 45)")
 ed(r, "  renderer.setRenderTarget(RT.main); renderer.clear();", "  SKY.uDisc.value = 1; renderer.setRenderTarget(RT.main); renderer.clear();")
@@ -101,7 +103,7 @@ ed(r, "uTime: { value: 0 }, uGrain: { value: 0.004 } }, `uniform sampler2D tC; u
 ed(r, "new THREE.WebGLCubeRenderTarget(128,", "new THREE.WebGLCubeRenderTarget(PHONE ? 128 : 256,")
 ed(r, "function updateProbe(pos, faces = 2) {", "function updateProbe(pos, faces = 1) {")
 ed(r, "  if (probe.face >= 6) { probe.face = 0;", "  if (probe.face >= 6 && faces === 1 && !probe.wait) { probe.wait = 1; return; }\n  if (probe.face >= 6) { probe.wait = 0; probe.face = 0;")
-ed(r, "FX: 3, STATIC: 4 }", "FX: 3, STATIC: 4, MIRROR: 5 }")
+ed(r, "FX: 3, STATIC: 4 }", "FX: 3, STATIC: 4, MIRROR: 5, SOFT: 6 }")
 SRC[r] = SRC[r].replace("mirror.cam.layers.set(LAY.WORLD); mirror.cam.layers.enable(LAY.FX);", "mirror.cam.layers.set(LAY.MIRROR);")
 ed(r, "mc.far = 900;", "mc.far = 700;")
 # --- phones: the same picture from far fewer sums per pixel
@@ -123,6 +125,28 @@ SRC[r] = SRC[r].replace("for (int i = 0; i < 9; i++) { vec2 o = vec2(float(i % 3
 # the sky goes in last, only where nothing covers it
 ed(r, "sky.renderOrder = -10;", "sky.renderOrder = 6;")
 # --- particles
+# phones: smoke and flames are soft, so they are drawn at half size and laid over the picture; sparks and lamps stay sharp
+ed('fx1.js', "ivec2(gl_FragCoord.xy), 0).x, s =", "ivec2(gl_FragCoord.xy * uSoft), 0).x, s =")
+ed('fx1.js', "this.points.layers.set(LAY.FX);", "this.points.layers.set(PHONE && (kind === 'smoke' || kind === 'fire') ? LAY.SOFT : LAY.FX); if (PHONE && add) { const m = this.mat; m.blending = THREE.CustomBlending; m.blendSrc = THREE.SrcAlphaFactor; m.blendDst = THREE.OneFactor; m.blendSrcAlpha = THREE.ZeroFactor; m.blendDstAlpha = THREE.OneFactor; }")
+ed('fx1.js', "softPool.setScale(s); sparkPool.setScale(s); firePool.setScale(s);", "const q = PHONE ? 0.5 : 1; softPool.setScale(s * q); sparkPool.setScale(s); firePool.setScale(s * q);")
+ed(r, "renderer.setRenderTarget(RT.a); renderer.render(scene, fxCam); scene.background = bg;", """if (PHONE && (softPool.points.visible || firePool.points.visible || flameMesh.visible)) {
+    if (!RT.soft) { RT.soft = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter }); }
+    const w = RT.a.width >> 1, h = RT.a.height >> 1; if (RT.soft.width !== w || RT.soft.height !== h) RT.soft.setSize(w, h);
+    const ca = renderer.getClearAlpha(); renderer.getClearColor(_ccS); renderer.setClearColor(0x000000, 0); renderer.setRenderTarget(RT.soft); renderer.clear(); FXU.uSoft.value = 2; fxCam.layers.set(LAY.SOFT); renderer.render(scene, fxCam); fxCam.layers.set(LAY.FX); FXU.uSoft.value = 1; renderer.setClearColor(_ccS, ca);
+    softMat.uniforms.tA.value = RT.soft.texture; softMat.uniforms.uPx.value.set(1 / w, 1 / h); blit(softMat, RT.a);
+  }
+  renderer.setRenderTarget(RT.a); renderer.render(scene, fxCam); scene.background = bg;""")
+ed(r, "function renderMirror() {\n", """const _ccS = new THREE.Color(), softMat = new THREE.ShaderMaterial({ depthTest: false, depthWrite: false, transparent: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, uniforms: { tA: { value: null }, uPx: { value: new THREE.Vector2() } }, vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }', fragmentShader: 'uniform sampler2D tA; varying vec2 vUv; void main(){ gl_FragColor = texture2D(tA, vUv); }' });
+function renderMirror() {\n""")
+# sparks and smoke: only what's alive is worked through and sent to the graphics card
+ed('fx1.js', "this.max = max; this.head = 0;", "this.max = max; this.head = 0; this.low = 0; this.top = 0;")
+ed('fx1.js', "emit(o) { const p = this.p[this.head]; this.head = (this.head + 1) % this.max;", "emit(o) { let i = this.low; while (i < this.max && this.p[i].life > 0) i++; if (i < this.max) { this.low = i + 1; } else { i = this.head; this.head = (this.head + 1) % this.max; } if (i >= this.top) this.top = i + 1; const p = this.p[i];")
+ed('fx1.js', "let live = 0, top = 0;", "let live = 0, top = 0; if (!this.top && !this.wasLive) { this.points.visible = false; return 0; }")
+ed('fx1.js', "for (let i = 0; i < this.max; i++) {\n      const p = this.p[i];", "for (let i = 0; i < this.top; i++) {\n      const p = this.p[i];")
+ed('fx1.js', "if (p.age >= p.life) { p.life = 0; this.alpha[i] = 0; continue; } live++; top = i;", "if (p.age >= p.life) { p.life = 0; this.alpha[i] = 0; if (i < this.low) this.low = i; continue; } live++; top = i + 1;")
+ed('fx1.js', "this.wasLive = live; if (this.points.visible) this.flush(); return live;", "this.wasLive = live; if (this.points.visible) this.flush(); this.top = top; return live;")
+ed('fx1.js', "flush() { const A = this.geo.attributes; for (const a in A) if (a !== 'position' || !this.vel) A[a].needsUpdate = true; }", "flush() { const A = this.geo.attributes, n = Math.max(1, this.top); for (const a in A) if (a !== 'position' || !this.vel) { A[a].clearUpdateRanges(); A[a].addUpdateRange(0, n * A[a].itemSize); A[a].needsUpdate = true; } if (this.vel) this.geo.instanceCount = n; else this.geo.setDrawRange(0, n); }")
+ed('fx1.js', "clear() { for (const p of this.p) p.life = 0; }", "clear() { for (const p of this.p) p.life = 0; this.low = 0; }")
 ed('fx1.js', "vec3 amb = cityHaze(vec3(0.0, 0.35, 0.94)) * 1.5 + vec3(0.02), dir = vec3(0.0, 0.02, 0.0), L;", "vec3 amb = cityHaze(vec3(0.0, 0.35, 0.94)) * 0.9 + uSunC * 0.42, dir = uSunD * 4.0, L;")
 ed('fx1.js', "vL = amb * 2.2 / (2.2 + dot(amb, vec3(0.3, 0.5, 0.2)));", "vL = amb * 5.0 / (5.0 + dot(amb, vec3(0.3, 0.5, 0.2)));")
 ed('fx1.js', "body * vA * softK(vZ, 0.5) * (1.0 - vF * 0.4) * (vS > 2.6 ? 0.85 : 1.0)", "body * vA * softK(vZ, 0.5) * (1.0 - vF * 0.4) * (vS > 2.6 ? 1.9 : 2.2)")
@@ -174,6 +198,51 @@ rep("  _ac.multiplyScalar(1 / ws);", "  _ac.multiplyScalar(1 / ws); _ac.y = Math
 rep("const MAT_UNIFORMS = { ...LU,", PHOTOJS + "const MAT_UNIFORMS = { ...LU, ...PHOTO,")
 rep("CFG.dof && GFX.level < 2 ? 1 : 0", "CFG.dof && Q.dof ? 1 : 0")
 # tall phone screens: sit back and higher so the car clears the buttons
+# broken glass and paint flakes: one batch each, not one object per flake
+rep("const shards = [];", """const shards = [], FLAKE = {};
+function flakeSync() {
+  if (!FLAKE.paint) { const mk = (mat, cast) => { const im = new THREE.InstancedMesh(shardGeo, mat, 440); im.instanceMatrix.setUsage(THREE.DynamicDrawUsage); im.setColorAt(0, new THREE.Color(1, 1, 1)); im.instanceColor.setUsage(THREE.DynamicDrawUsage); im.frustumCulled = false; im.castShadow = cast; im.count = 0; im.visible = false; scene.add(im); return im; }; FLAKE.paint = mk(new THREE.MeshStandardMaterial({ metalness: 0.5, roughness: 0.4 }), !PHONE); FLAKE.glass = mk(glassShardMat, false); }
+  FLAKE.paint.count = FLAKE.glass.count = 0;
+  for (const s of shards) { const o = s.mesh, k = o.userData.flake; if (!k) continue; const im = FLAKE[k]; if (im.count >= 440) continue; o.updateMatrix(); o.matrix.toArray(im.instanceMatrix.array, im.count * 16); o.userData.col.toArray(im.instanceColor.array, im.count * 3); im.count++; }
+  for (const k in FLAKE) { const im = FLAKE[k]; im.visible = im.count > 0; if (im.count) for (const [a, n] of [[im.instanceMatrix, 16], [im.instanceColor, 3]]) { a.clearUpdateRanges(); a.addUpdateRange(0, im.count * n); a.needsUpdate = true; } }
+}
+const WHITE = new THREE.Color(1, 1, 1);""")
+rep("    const m = new THREE.Mesh(shardGeo, kind === 'glass' ? glassShardMat : colourMat);\\n    m.position.copy(point); m.castShadow = kind !== 'glass';", "    const m = new THREE.Object3D(); m.userData.flake = kind === 'glass' || !colourMat ? 'glass' : 'paint'; m.userData.col = m.userData.flake === 'glass' ? WHITE : colourMat.color;\\n    m.position.copy(point);")
+rep("    scene.add(m);\\n    const a = Math.random() * Math.PI * 2, up = 0.25 + Math.random() * 0.7;", "    const a = Math.random() * Math.PI * 2, up = 0.25 + Math.random() * 0.7;")
+rep("  softPool.update(dt); sparkPool.update(dt); firePool.update(dt);", "  charStep(); flakeSync(); softPool.update(dt); sparkPool.update(dt); firePool.update(dt);")
+rep("const DETAIL_NEAR2 = 100 * 100, DETAIL_FAR2 = 120 * 120;", "const DETAIL_NEAR2 = PHONE ? 32 * 32 : 100 * 100, DETAIL_FAR2 = PHONE ? 38 * 38 : 120 * 120;")
+# scorching a burnt-out trailer's paint is thousands of sums: do a few hundred corners a frame while the last flames cover it
+rep("function charPaint(m, darkDeck) {", """const charJobs = [];
+function charPaint(m, darkDeck) { charJobs.push({ m, darkDeck, i: 0 }); }
+function charStep() { let left = 500; while (charJobs.length && left > 0) { const J = charJobs[0], n = J.m.geometry.attributes.color.array.length / 3, k = Math.min(left, n - J.i); charPaintPart(J.m, J.darkDeck, J.i * 3, (J.i + k) * 3); J.i += k; left -= Math.max(1, k); if (J.i >= n) charJobs.shift(); } }
+function charPaintPart(m, darkDeck, from, to) {""")
+rep("  for (let i = 0; i < a.length; i += 3) {\\n    const x = pos[i], y = pos[i + 1], z = pos[i + 2], t = (y - bb.min.y) / span;", "  for (let i = from; i < to; i += 3) {\\n    const x = pos[i], y = pos[i + 1], z = pos[i + 2], t = (y - bb.min.y) / span;")
+# simulated fire
+rep("/* ------------------------------------------------------------------ fire: ignition, growth, spread, burn damage, tanker explosions */", FLAMEJS + "/* ------------------------------------------------------------------ fire: ignition, growth, spread, burn damage, tanker explosions */")
+i = s.index("function emitFlame(p, big, I) {"); j = s.index("  // glowing embers lifting off the fire", i)
+s = s[:i] + "function emitFlame(p, big, I) {\\n  for (let i = 0; i < 6; i++) fireRng(); // the flames themselves are drawn by syncFlames; the dice are still rolled so every pile-up burns, spreads and scores exactly as before\\n" + s[j:]
+rep("if (Math.random() < 0.3 * I + 0.05) {", "if (Math.random() < 0.13 * I + 0.03) {")
+i = s.index("  const n = Math.min(150, 44 * R) * I * dt;"); j = s.index("  u.smokeT = (u.smokeT || 0) - dt;", i); s = s[:i] + s[j:]
+i = s.index("  for (let i = 0, n = Math.round(170 * (0.25 + 0.75 * pw)); i < n; i++) {"); j = s.index("  for (let i = 0, n = Math.round(30 * sc)", i)
+s = s[:i] + "  for (let i = 6 * Math.round(170 * (0.25 + 0.75 * pw)); i > 0; i--) fireRng();\\n  flameBlast(c, sc);\\n" + s[j:]
+rep("_fp.copy(flamePoint(u, _fp)); _fp.y += 1.6; puff(_fp, 'black'); }", "_fp.copy(flamePoint(u, _fp)); _fp.y += 2.3; if (Math.random() < (PHONE ? 0.4 : 0.7)) puff(_fp, 'black'); }")
+rep("function clearFires() {", "function clearFires() { FLAME.blasts.length = 0; charJobs.length = 0; ")
+rep("  updateParticles(dtReal * timeScale);", "  updateParticles(dtReal * timeScale); syncFlames(dtReal * timeScale);")
+rep("function render() { if (particleSys) particleSys.setScale(pScale);", "function render() { if (particleSys) { particleSys.setScale(pScale); flameMesh.material.uniforms.uPx.value = pScale * (PHONE ? 0.5 : 1); }")
+# copying a material used to turn every picture it knew about into text and back (three.js clones userData through JSON): most of a second, each time a car became a wreck
+rep("const shellBodyMat = new THREE.MeshStandardMaterial({ ", "const shellBodyMat = new THREE.MeshStandardMaterial({ shadowSide: THREE.BackSide, ")
+rep("const SHARED_GEO = ", """{ const P = THREE.Material.prototype, copy = P.copy; P.copy = function (src) { const u = src.userData; src.userData = {}; try { copy.call(this, src); } finally { src.userData = u; } this.userData = { ...u }; return this; }; }
+const SHARED_GEO = """)
+rep("const fmt = (n) => '$' + Math.round(n).toLocaleString('en-US');", "const _nf = new Intl.NumberFormat('en-US'), fmt = (n) => '$' + _nf.format(Math.round(n));")
+# the rehearsal is drawn wherever it happens to be, and long enough to see a car turn into a wreck, so nothing is left to prepare during a real crash
+rep("    for (let i = 0; i < 24; i++) { tick(1 / 30); if (i % 6 === 0) await loadStage('Warming up…'); }", """    const shy = [], showAll = () => scene.traverse((o) => { if (o.isMesh && o.frustumCulled) { o.frustumCulled = false; shy.push(o); } });
+    const trs = [true, false].map((k) => vehicles.find((v) => v.state === 'driven' && v.tractor && v.isTank === k)).filter(Boolean); for (const v of trs) { makeLoose(v); ignite(v, 0.9); } dropPuddle(dv.body.position.x, dv.body.position.z, 1); igniteSpill(puddles[0]); flameBlast(dv.body.position, 0.5); burst(dv.body.position, 6, glassShardMat, 3, 'glass'); burst(dv.body.position, 4, dv.shardMat, 3);
+    for (let i = 0; i < 44; i++) { if (i % 3 === 0) showAll(); tick(1 / 30); if (i % 6 === 0) await loadStage('Warming up…'); if (i === 38) for (const v of trs) gutVehicle(v); }""")
+rep("stash(b.group); if (b.trailer) stash(b.trailer.group); }", "stash(b.group); if (b.trailer) { stash(b.trailer.group); rigs.push(b.trailer); } }")
+rep("  for (const [ty, pl, t] of kinds) { await loadStage(", "  const rigs = []; for (const [ty, pl, t] of kinds) { await loadStage(")
+rep("  for (const o of tmp) scene.remove(o);", "  for (const b of rigs) gutVehicle({ parts: b.parts, inner: b.inner, group: b.group, state: 'loose', t: TYPES.lorry.trailer });\\n  for (let i = 0; i < 2; i++) { for (const o of tmp) o.traverse((c) => { c.frustumCulled = false; }); composer.render(); await new Promise((r) => requestAnimationFrame(r)); }\\n  clipped.length = 0; for (const o of tmp) scene.remove(o);")
+rep("  for (const k in PROPS) stash(new THREE.Mesh(PROPS[k].geo, PROPS[k].mat));", "  for (const k in PROPS) stash(new THREE.Mesh(PROPS[k].geo, PROPS[k].mat)); stash(new THREE.Mesh(flatGeo, scorchProto));")
+rep("    for (let i = 0; i < 6; i++) tick(1 / 30);\\n  }", "    for (let i = 0; i < 6; i++) { showAll(); tick(1 / 30); }\\n    for (const o of shy) o.frustumCulled = true;\\n  }")
 # batched traffic
 rep("const dtReal = Math.min(0.05, (now - last) / 1000);", "if (PACE.on && !pace(now)) { requestAnimationFrame(frame); return; }\\n  const dtReal = Math.min(0.05, (now - last) / 1000);")
 rep("function flushNormals() {", """function quickNormals(g) { // the same sum three.js does, straight on the numbers: a crash used to hold everything up while panels were re-lit
@@ -256,7 +325,7 @@ async function loadHD() {
 }
 const TOUCH_HD = window.matchMedia && matchMedia('(pointer: coarse)').matches; // phones keep the smaller set
 async function loadModels() {
-  const hd = Promise.all([loadHD(), loadPhotos()]);""")
+  const hd = Promise.all([loadHD(), loadPhotos(), loadFlames()]);""")
 rep("      if (WHITE_PAINT.has(name)) whitePaintMask(MODELS[name]);", "      if (WHITE_PAINT.has(name)) whitePaintMask(MODELS[name]);\\n      await hd; { const h = HD[name.split('_')[0]]; if (h && h.c) { MODELS[name].tex.dispose(); MODELS[name].tex = h.c; MODELS[name].det = h.d || null; } }")
 rep("sh.uniforms.uRef = { value: refLin };", "sh.uniforms.uRef = { value: refLin }; if (M.det) sh.uniforms.uDet = { value: M.det };")
 rep("  roughnessFactor = mix(mix(roughnessFactor, 0.34, mk.g), 0.24, pm);')", "' + (M.det ? '  vec3 dtl = texture2D(uDet, vMapUv).rgb; roughnessFactor = clamp(dtl.b, 0.08, 1.0);' : '') + '  roughnessFactor = mix(mix(roughnessFactor, 0.34, mk.g * 0.6), 0.24, pm);')")
@@ -267,4 +336,4 @@ rep("clearcoatNormal + (t1 * b.x + t2 * b.y) * 0.42 * wd * (0.4 + 0.6 * uRain)",
 rep("emissive: '#fff1d6', emissiveIntensity: 16", "emissive: '#fff1d6', emissiveIntensity: 6"); rep("emissive: '#fff0d2', emissiveIntensity: 9,", "emissive: '#fff0d2', emissiveIntensity: 4,"); rep("emissiveMap: M.tex, emissiveIntensity: 13,", "emissiveMap: M.tex, emissiveIntensity: 5,")
 rep(" setGfx, GFX, applyLook,", " setGfx, GFX, applyLook, bakeSun, SM, inSea, harbour, LOOKS,")
 (R.parent / 'coast.html').write_text(s)''')
-exec(compile(b, 'assemble', 'exec'), {'SRC': SRC, 'FLEETJS': (C / 'fleet.js').read_text(), 'GFXJS': (C / 'gfx.js').read_text(), 'PHOTOJS': (C / 'photo.js').read_text(), 'R': N, '__file__': str(N / 'assemble.py'), '__name__': 'x'})
+exec(compile(b, 'assemble', 'exec'), {'SRC': SRC, 'FLEETJS': (C / 'fleet.js').read_text(), 'GFXJS': (C / 'gfx.js').read_text(), 'PHOTOJS': (C / 'photo.js').read_text(), 'FLAMEJS': (C / 'flames.js').read_text(), 'R': N, '__file__': str(N / 'assemble.py'), '__name__': 'x'})
